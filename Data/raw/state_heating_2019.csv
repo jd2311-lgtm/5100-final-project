@@ -1,0 +1,51 @@
+# Title: January - December 2019 Contiguous U.S. Statewide Heating Degree Days (base 65°F)
+# Note: Period of Record: 131 Years
+ID,Name,Value,Anomaly (1901-2000 base period),Rank,1901-2000 Mean
+1,Alabama,2398,-426,16,2824
+2,Arizona,2087,-145,48,2232
+3,Arkansas,3454,-104,53,3558
+4,California,2950,-329,35,3279
+5,Colorado,7498,-27,71,7525
+6,Connecticut,5937,-449,27,6386
+7,Delaware,4347,-628,14,4975
+8,Florida,497,-275,6,772
+9,Georgia,2457,-570,9,3027
+10,Idaho,7132,-110,60,7242
+11,Illinois,6430,-36,68,6466
+12,Indiana,5725,-246,42,5971
+13,Iowa,7348,248,97,7100
+14,Kansas,5277,123,87,5154
+15,Kentucky,4190,-479,21,4669
+16,Louisiana,1584,-202,31,1786
+17,Maine,8097,-224,56,8321
+18,Maryland,4409,-568,18,4977
+19,Massachusetts,6245,-423,30,6668
+20,Michigan,6963,-274,43,7237
+21,Minnesota,9326,248,92,9078
+22,Mississippi,2276,-246,29,2522
+23,Missouri,5182,-56,61,5238
+24,Montana,9290,263,93,9027
+25,Nebraska,6863,226,97,6637
+26,Nevada,3770,-12,72,3782
+27,New Hampshire,7725,-270,43,7995
+28,New Jersey,5090,-650,20,5740
+29,New Mexico,4575,-317,33,4892
+30,New York,6125,-407,31,6532
+31,North Carolina,3064,-557,10,3621
+32,North Dakota,10201,570,107,9631
+33,Ohio,5571,-524,25,6095
+34,Oklahoma,3742,9,71,3733
+35,Oregon,5426,-222,44,5648
+36,Pennsylvania,5590,-556,22,6146
+37,Rhode Island,5841,-505,26,6346
+38,South Carolina,2336,-477,9,2813
+39,South Dakota,8627,632,117,7995
+40,Tennessee,3483,-490,14,3973
+41,Texas,1879,-166,40,2045
+42,Utah,7436,16,76,7420
+43,Vermont,8471,-153,58,8624
+44,Virginia,3992,-609,13,4601
+45,Washington,5750,-210,42,5960
+46,West Virginia,4734,-650,10,5384
+47,Wisconsin,8025,48,79,7977
+48,Wyoming,8906,180,83,8726

@@ -1,0 +1,222 @@
+---
+title: "DSAN 5100 Final Project"
+author: "Naufal Alavi"
+format: html
+editor: visual
+---
+
+## Data Cleaning
+
+```{r}
+# importing the data and glimpsing at tables
+library(tidyverse)
+library(readxl)
+
+cpi  <- read_csv("Data/raw/CPIAUCSL.csv")
+epri <- read_csv("Data/raw/epri_dc_share_2023.csv")
+
+eia_raw <- read_excel("Data/raw/sales_revenue.xlsx", skip = 3, col_names = FALSE)
+
+eia <- eia_raw |>
+  select(1:4, 9:12) |>
+  set_names(c("year", "month", "state", "status",
+              "com_revenue", "com_sales", "com_customers", "com_price")) |>
+  mutate(across(c(year, month, com_revenue:com_price), as.numeric))
+
+read_noaa <- function(path) {
+  header_row <- which(str_detect(read_lines(path, n_max = 20), "Value"))[1]
+  read_csv(path, skip = header_row - 1, na = c("", "NA", "-99", "-99.9", "-9999"))
+}
+
+state_cdd_2019 <- read_noaa("Data/raw/state_cooling_2019.csv")
+state_cdd_2025 <- read_noaa("Data/raw/state_cooling_2025.csv")
+state_hdd_2019 <- read_noaa("Data/raw/state_heating_2019.csv")
+state_hdd_2025 <- read_noaa("Data/raw/state_heating_2025.csv")
+va_cdd         <- read_noaa("Data/raw/va_cooling.csv")
+va_hdd         <- read_noaa("Data/raw/va_heating.csv")
+
+glimpse(cpi)
+glimpse(epri)
+head(eia_raw)
+glimpse(eia)
+glimpse(state_cdd_2019)
+glimpse(state_cdd_2025)
+glimpse(state_hdd_2019)
+glimpse(state_hdd_2025)
+glimpse(va_cdd)
+glimpse(va_hdd)
+```
+
+#### Cleaning the EIA data
+
+```{r}
+valid_states <- c(state.abb, "DC")
+
+eia_clean <- eia |>
+  filter(!is.na(year), state %in% valid_states) |>
+  mutate(date = make_date(year, month, 1)) |>
+  arrange(state, date)
+
+n_distinct(eia_clean$state)
+range(eia_clean$date)
+eia_clean |> count(state, date) |> filter(n > 1)
+sum(is.na(eia_clean$com_sales))
+```
+
+#### Building a state look up table
+
+```{r}
+states_lookup <- tibble(
+  state      = c(state.abb, "DC"),
+  state_name = c(state.name, "District of Columbia"),
+  region     = c(as.character(state.region), "South")
+)
+
+nrow(states_lookup)
+states_lookup |> count(region)
+```
+
+#### Cleaning CPI data
+
+```{r}
+cpi |> filter(is.na(CPIAUCSL))
+
+# October 2025 CPI was never published so fill it with the average of Sep and Nov
+cpi_clean <- cpi |>
+  rename(date = observation_date, cpi = CPIAUCSL) |>
+  arrange(date) |>
+  mutate(cpi = if_else(is.na(cpi), (lag(cpi) + lead(cpi)) / 2, cpi))
+
+cpi_clean |> filter(date >= as.Date("2025-08-01"), date <= as.Date("2025-12-01"))
+
+cpi_annual <- cpi_clean |>
+  mutate(year = year(date)) |>
+  group_by(year) |>
+  summarise(months = n(), cpi = mean(cpi), .groups = "drop")
+
+cpi_2025 <- cpi_annual |> filter(year == 2025) |> pull(cpi)
+
+cpi_annual |> filter(year %in% c(2019, 2025))
+cpi_2025
+```
+
+#### Adding EPRI shares to all states
+
+```{r}
+epri |> anti_join(states_lookup, by = c("state" = "state_name"))
+
+epri_full <- states_lookup |>
+  left_join(epri, by = c("state_name" = "state"))
+
+epri_full |> filter(is.na(dc_share_2023)) |> pull(state)
+
+epri_full <- epri_full |>
+  mutate(dc_share_2023 = replace_na(dc_share_2023, 0))
+```
+
+#### Combining the state climate files
+
+```{r}
+climate_state <- state_cdd_2019 |>
+  select(state_name = Name, cdd_2019 = Value) |>
+  left_join(state_cdd_2025 |> select(state_name = Name, cdd_2025 = Value), by = "state_name") |>
+  left_join(state_hdd_2019 |> select(state_name = Name, hdd_2019 = Value), by = "state_name") |>
+  left_join(state_hdd_2025 |> select(state_name = Name, hdd_2025 = Value), by = "state_name") |>
+  mutate(cdd_change = cdd_2025 - cdd_2019,
+         hdd_change = hdd_2025 - hdd_2019)
+
+nrow(climate_state)
+sum(is.na(climate_state))
+climate_state |> anti_join(states_lookup, by = "state_name")
+```
+
+#### Annual commercial totals, 2019 and 2025
+
+```{r}
+eia_annual <- eia_clean |>
+  filter(year %in% c(2019, 2025)) |>
+  group_by(state, year) |>
+  summarise(months  = n(),
+            sales   = sum(com_sales),
+            revenue = sum(com_revenue),
+            avg_monthly_price = mean(com_price),
+            .groups = "drop") |>
+  mutate(price = revenue / sales * 100)
+
+nrow(eia_annual)
+eia_annual |> count(months)
+eia_annual |> select(state, year, price, avg_monthly_price) |> head(10)
+```
+
+#### Adjusting prices for inflation
+
+```{r}
+eia_annual <- eia_annual |>
+  left_join(cpi_annual |> select(year, cpi), by = "year") |>
+  mutate(real_price = price * cpi_2025 / cpi)
+
+eia_annual |> filter(year == 2025) |> summarise(max_diff = max(abs(real_price - price)))
+eia_annual |> filter(year == 2019) |> select(state, price, real_price) |> head()
+```
+
+#### Reshaping to one row per state and computing growth
+
+```{r}
+state_wide <- eia_annual |>
+  select(state, year, sales, real_price) |>
+  pivot_wider(names_from = year, values_from = c(sales, real_price)) |>
+  mutate(sales_growth = (sales_2025 / sales_2019 - 1) * 100,
+         price_growth = (real_price_2025 / real_price_2019 - 1) * 100)
+
+nrow(state_wide)
+summary(state_wide$sales_growth)
+state_wide |> arrange(desc(sales_growth)) |> select(state, sales_growth) |> head(8)
+```
+
+#### Final state level dataset
+
+```{r}
+state_df <- epri_full |>
+  left_join(state_wide, by = "state") |>
+  left_join(climate_state, by = "state_name") |>
+  mutate(dc_heavy    = factor(if_else(dc_share_2023 >= 5, "Yes", "No")),
+         high_growth = factor(if_else(sales_growth > median(sales_growth), "Yes", "No")),
+         region      = factor(region))
+
+nrow(state_df)
+state_df |> count(dc_heavy)
+state_df |> count(high_growth)
+colSums(is.na(state_df))
+state_df |> filter(is.na(cdd_change)) |> pull(state)
+```
+
+#### Virginia monthly dataset
+
+```{r}
+va_climate <- va_cdd |>
+  transmute(date = ymd(paste0(Date, "01")), cdd = Value) |>
+  left_join(va_hdd |> transmute(date = ymd(paste0(Date, "01")), hdd = Value), by = "date")
+
+va_df <- eia_clean |>
+  filter(state == "VA", date >= as.Date("2010-01-01")) |>
+  select(date, sales = com_sales, price = com_price) |>
+  left_join(cpi_clean, by = "date") |>
+  left_join(va_climate, by = "date") |>
+  mutate(real_price = price * cpi_2025 / cpi) |>
+  arrange(date)
+
+nrow(va_df)
+range(va_df$date)
+length(seq(min(va_df$date), max(va_df$date), by = "month")) == nrow(va_df)
+colSums(is.na(va_df))
+```
+
+#### Saving both datasets
+
+```{r}
+write_csv(state_df, "Data/clean/state_level.csv")
+write_csv(va_df, "Data/clean/va_monthly.csv")
+
+glimpse(state_df)
+glimpse(va_df)
+```

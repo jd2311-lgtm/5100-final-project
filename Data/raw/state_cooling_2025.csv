@@ -1,0 +1,51 @@
+# Title: January - December 2025 Contiguous U.S. Statewide Cooling Degree Days (base 65°F)
+# Note: Period of Record: 131 Years
+ID,Name,Value,Anomaly (1901-2000 base period),Rank,1901-2000 Mean
+1,Alabama,2090,205,113,1885
+2,Arizona,3313,633,128,2680
+3,Arkansas,1989,276,116,1713
+4,California,951,261,113,690
+5,Colorado,349,103,106,246
+6,Connecticut,702,254,120,448
+7,Delaware,1204,282,116,922
+8,Florida,3886,721,125,3165
+9,Georgia,1837,179,105,1658
+10,Idaho,621,220,125,401
+11,Illinois,1042,209,113,833
+12,Indiana,1050,173,106,877
+13,Iowa,953,144,108,809
+14,Kansas,1492,61,80,1431
+15,Kentucky,1396,227,114,1169
+16,Louisiana,3014,474,128,2540
+17,Maine,285,118,119,167
+18,Maryland,1211,263,114,948
+19,Massachusetts,581,209,118,372
+20,Michigan,680,184,112,496
+21,Minnesota,521,104,102,417
+22,Mississippi,2488,376,126,2112
+23,Missouri,1406,154,100,1252
+24,Montana,236,78,115,158
+25,Nebraska,1096,113,90,983
+26,Nevada,2351,467,122,1884
+27,New Hampshire,383,168,123,215
+28,New Jersey,927,269,117,658
+29,New Mexico,1144,327,124,817
+30,New York,715,242,120,473
+31,North Carolina,1538,188,111,1350
+32,North Dakota,475,50,85,425
+33,Ohio,906,193,111,713
+34,Oklahoma,2018,97,88,1921
+35,Oregon,377,225,130,152
+36,Pennsylvania,791,210,117,581
+37,Rhode Island,612,222,116,390
+38,South Carolina,1976,159,98,1817
+39,South Dakota,766,93,94,673
+40,Tennessee,1578,223,116,1355
+41,Texas,3224,590,128,2634
+42,Utah,670,251,125,419
+43,Vermont,307,142,125,165
+44,Virginia,1218,224,115,994
+45,Washington,301,172,128,129
+46,West Virginia,951,221,121,730
+47,Wisconsin,590,118,105,472
+48,Wyoming,331,116,116,215
