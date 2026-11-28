@@ -1,0 +1,2206 @@
+---
+title: "The Hidden Energy Cost of AI"
+subtitle: "Virginia Commercial Electricity Demand and Price Forecasting"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+# Introduction
+
+This section investigates the historical trends and future dynamics of commercial electricity sales and inflation-adjusted electricity prices in Virginia.
+
+Using monthly observations from January 2010 to August 2026, we examine long-term trends, seasonal patterns, and temporal dependence.
+
+We develop and evaluate time series forecasting models to assess how Virginia's commercial electricity demand and real electricity prices may evolve in the coming years.
+
+# Data Preparation
+
+## Load Packages
+
+```{r}
+library(tidyverse)
+library(forecast)
+library(tseries)
+library(patchwork)
+library(knitr)
+library(lubridate)
+```
+
+## Import Data
+
+```{r}
+va_data <- read_csv("Data/clean/va_monthly.csv") |>
+    mutate(date = as.Date(date)) |>
+    arrange(date)
+
+glimpse(va_data)
+head(va_data)
+```
+
+## Data Validation
+
+```{r}
+dim(va_data)
+
+colSums(is.na(va_data))
+
+sum(duplicated(va_data$date))
+
+range(va_data$date)
+
+expected_dates <- seq(
+    min(va_data$date),
+    max(va_data$date),
+    by = "month"
+)
+
+identical(va_data$date, expected_dates)
+```
+
+The Virginia dataset contains 200 monthly observations and seven variables, covering January 2010 through August 2026. Data validation confirms that there are no missing values, duplicate dates, or gaps in the monthly sequence.
+
+Commercial electricity sales and inflation-adjusted electricity prices are converted into time series objects with a frequency of 12, reflecting the monthly observation structure and allowing us to investigate potential annual seasonality. The validated dataset provides a consistent foundation for time series decomposition, stationarity testing, and forecasting.
+
+## Time Series Objects
+
+```{r}
+sales_ts <- ts(
+    va_data$sales,
+    start = c(2010, 1),
+    frequency = 12
+)
+
+price_ts <- ts(
+    va_data$real_price,
+    start = c(2010, 1),
+    frequency = 12
+)
+
+start(sales_ts)
+end(sales_ts)
+frequency(sales_ts)
+```
+
+# Exploratory Data Analysis
+
+## Descriptive Statistics
+
+```{r}
+descriptive_stats <- va_data |>
+    summarise(
+        across(
+            c(sales, real_price),
+            list(
+                mean = mean,
+                median = median,
+                sd = sd,
+                min = min,
+                max = max
+            )
+        )
+    ) |>
+    pivot_longer(
+        everything(),
+        names_to = "Statistic",
+        values_to = "Value"
+    )
+
+kable(descriptive_stats, digits = 2)
+```
+
+## Commercial Electricity Sales Over Time
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+p_sales <- ggplot(
+    va_data,
+    aes(x = date, y = sales / 1e6)
+) +
+    geom_line(
+        color = "#2166AC",
+        linewidth = 0.7
+    ) +
+    scale_x_date(
+        date_breaks = "2 years",
+        date_labels = "%Y"
+    ) +
+    labs(
+        title = "Virginia Commercial Electricity Sales",
+        subtitle = "January 2010 – August 2026",
+        x = "Year",
+        y = "Electricity Sales (Million MWh)",
+        caption = "Source: EIA Form 861M"
+    ) +
+    theme_minimal(base_size = 12)
+
+p_sales
+```
+
+Virginia's commercial electricity sales remained relatively stable between 2010 and 2016, followed by gradual growth through 2020 and a pronounced acceleration after 2020. Monthly electricity sales increased from approximately 3.5–4.8 million MWh in the early years to over 8.5 million MWh during the summer of 2026.
+
+The series also exhibits recurring annual fluctuations, suggesting strong seasonal patterns. The changing mean level indicates potential non-stationarity, which will be formally investigated through subsequent stationarity tests.
+
+Although the accelerated growth is consistent with the expansion of data center infrastructure in Virginia, the time series alone does not establish a causal relationship.
+
+## Nominal vs. Real Electricity Prices
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+price_long <- va_data |>
+    select(date, price, real_price) |>
+    pivot_longer(
+        cols = c(price, real_price),
+        names_to = "price_type",
+        values_to = "electricity_price"
+    ) |>
+    mutate(
+        price_type = recode(
+            price_type,
+            price = "Nominal Price",
+            real_price = "Real Price (2025 Dollars)"
+        )
+    )
+
+p_price <- ggplot(
+    price_long,
+    aes(
+        x = date,
+        y = electricity_price,
+        color = price_type
+    )
+) +
+    geom_line(linewidth = 0.7) +
+    scale_color_manual(
+        values = c(
+            "Nominal Price" = "#D6604D",
+            "Real Price (2025 Dollars)" = "#2166AC"
+        )
+    ) +
+    scale_x_date(
+        date_breaks = "2 years",
+        date_labels = "%Y"
+    ) +
+    labs(
+        title = "Virginia Commercial Electricity Prices",
+        subtitle = "Nominal versus inflation-adjusted prices",
+        x = "Year",
+        y = "Electricity Price (Cents/kWh)",
+        color = NULL,
+        caption = "Sources: EIA Form 861M and FRED CPIAUCSL"
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(legend.position = "bottom")
+
+p_price
+```
+
+Nominal and inflation-adjusted electricity prices exhibit different long-term patterns. While nominal prices remained relatively stable throughout much of the 2010s, real electricity prices generally declined, demonstrating the importance of adjusting for inflation when evaluating electricity affordability over time.
+
+Both price series experienced substantial fluctuations after 2020, including an increase around 2022 and a renewed upward movement during 2025–2026. A particularly pronounced price spike appears in early 2026.
+
+Unlike electricity sales, real electricity prices do not exhibit a consistently increasing long-term trend across the entire observation period. These differences suggest that electricity sales and prices may require distinct time series model specifications.
+
+## Seasonal Patterns
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+ggseasonplot(
+    sales_ts / 1e6,
+    year.labels = TRUE,
+    year.labels.left = FALSE
+) +
+    labs(
+        title = "Seasonal Patterns in Commercial Electricity Sales",
+        x = "Month",
+        y = "Electricity Sales (Million MWh)"
+    ) +
+    theme_minimal(base_size = 12)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+ggseasonplot(
+    price_ts,
+    year.labels = TRUE,
+    year.labels.left = FALSE
+) +
+    labs(
+        title = "Seasonal Patterns in Real Electricity Prices",
+        x = "Month",
+        y = "Real Electricity Price (2025 Cents/kWh)"
+    ) +
+    theme_minimal(base_size = 12)
+```
+
+The seasonal plots reveal a clear annual pattern in commercial electricity sales. Demand typically peaks during July and August, with lower consumption during the spring and autumn months. This pattern is consistent with seasonal heating and cooling requirements.
+
+Furthermore, the upward shift in annual electricity sales profiles after 2020 suggests that the increase in demand extends beyond seasonal peaks and reflects a broader rise in baseline commercial electricity consumption.
+
+In contrast, real electricity prices exhibit less consistent seasonal behavior, with peak prices occurring in different months across years. This suggests that price fluctuations may be influenced by factors beyond recurring seasonal demand.
+
+These observations motivate the use of seasonal time series decomposition to quantify and compare the trend and seasonal components of both series.
+
+# Time Series Decomposition
+
+Seasonal-Trend Decomposition using LOESS (STL) is applied to separate each time series into trend, seasonal, and remainder components.
+
+This approach allows us to distinguish long-term changes in electricity consumption and prices from recurring seasonal fluctuations and irregular variations. STL is particularly useful because it accommodates nonlinear trends and potentially changing seasonal patterns.
+
+A robust decomposition is used to reduce the influence of unusually large observations on the estimated trend and seasonal components.
+
+## STL Decomposition of Electricity Sales
+
+```{r}
+#| fig-width: 10
+#| fig-height: 8
+
+sales_stl <- stl(
+    sales_ts,
+    s.window = 13,
+    robust = TRUE
+)
+
+autoplot(sales_stl) +
+    labs(
+        title = "STL Decomposition of Commercial Electricity Sales"
+    ) +
+    theme_minimal(base_size = 12)
+```
+
+## STL Decomposition of Real Electricity Prices
+
+```{r}
+#| fig-width: 10
+#| fig-height: 8
+
+price_stl <- stl(
+    price_ts,
+    s.window = 13,
+    robust = TRUE
+)
+
+autoplot(price_stl) +
+    labs(
+        title = "STL Decomposition of Real Electricity Prices"
+    ) +
+    theme_minimal(base_size = 12)
+```
+
+The STL decomposition of inflation-adjusted electricity prices reveals a nonlinear trend characterized by several turning points. Real electricity prices generally declined from 2010 to 2021, followed by periods of recovery and renewed decline before increasing again during 2025–2026.
+
+Compared with electricity sales, the seasonal component of real electricity prices is substantially weaker. Irregular fluctuations account for a greater proportion of short-term price movements, with several pronounced deviations appearing after 2020.
+
+These results suggest that real electricity prices are influenced by factors beyond recurring seasonal demand. Consequently, a non-seasonal ARIMA model may be appropriate, although this possibility will be evaluated through stationarity tests, autocorrelation diagnostics, and model comparison.
+
+## Trend and Seasonal Strength
+
+```{r}
+calculate_strength <- function(stl_model) {
+    components <- stl_model$time.series
+
+    trend <- components[, "trend"]
+    seasonal <- components[, "seasonal"]
+    remainder <- components[, "remainder"]
+
+    trend_strength <- max(
+        0,
+        1 - var(remainder) / var(trend + remainder)
+    )
+
+    seasonal_strength <- max(
+        0,
+        1 - var(remainder) / var(seasonal + remainder)
+    )
+
+    tibble(
+        Trend_Strength = trend_strength,
+        Seasonal_Strength = seasonal_strength
+    )
+}
+
+strength_results <- bind_rows(
+    "Electricity Sales" = calculate_strength(sales_stl),
+    "Real Electricity Price" = calculate_strength(price_stl),
+    .id = "Series"
+)
+
+kable(
+    strength_results,
+    digits = 3,
+    caption = "Trend and Seasonal Strength of Virginia Electricity Series"
+)
+```
+
+The quantitative decomposition results confirm the differences observed in the exploratory visualizations. Commercial electricity sales exhibit very strong trend strength (0.970) and substantial seasonal strength (0.776), indicating that both long-term growth and recurring annual fluctuations are important characteristics of the series.
+
+Real electricity prices also demonstrate considerable trend strength (0.792), but their estimated seasonal strength is zero under the current STL specification. This indicates that recurring seasonal fluctuations are weak relative to irregular price movements.
+
+These findings motivate different forecasting strategies for the two variables. Seasonal ARIMA models are particularly relevant for electricity sales, while non-seasonal ARIMA models provide a reasonable starting point for real electricity prices. Final model selection will depend on stationarity testing, residual diagnostics, and out-of-sample forecasting performance.
+
+# Stationarity and Time Series Diagnostics
+
+## Training and Testing Split
+To evaluate forecasting performance, the data are divided chronologically into a training set covering January 2010 through December 2024 and a testing set covering January 2025 through August 2026.
+
+The training set is used for model identification and parameter estimation, while the testing set is reserved for out-of-sample forecast evaluation. Unlike random sampling, this chronological split preserves the temporal structure of the data and prevents future observations from being used during model estimation.
+```{r}
+sales_train <- window(
+    sales_ts,
+    end = c(2024, 12)
+)
+
+sales_test <- window(
+    sales_ts,
+    start = c(2025, 1)
+)
+
+price_train <- window(
+    price_ts,
+    end = c(2024, 12)
+)
+
+price_test <- window(
+    price_ts,
+    start = c(2025, 1)
+)
+
+split_summary <- tibble(
+    Series = c("Electricity Sales", "Real Electricity Price"),
+    Training = c(length(sales_train), length(price_train)),
+    Testing = c(length(sales_test), length(price_test))
+)
+
+kable(split_summary)
+```
+
+## Augmented Dickey-Fuller Test
+
+```{r}
+adf_sales <- adf.test(sales_train)
+
+adf_price <- adf.test(price_train)
+
+adf_sales
+adf_price
+```
+
+```{r}
+adf_results <- tibble(
+    Series = c(
+        "Electricity Sales",
+        "Real Electricity Price"
+    ),
+    ADF_Statistic = c(
+        unname(adf_sales$statistic),
+        unname(adf_price$statistic)
+    ),
+    P_Value = c(
+        adf_sales$p.value,
+        adf_price$p.value
+    )
+) |>
+    mutate(
+        Decision = if_else(
+            P_Value <= 0.05,
+            "Reject H0",
+            "Fail to reject H0"
+        )
+    )
+
+kable(adf_results, digits = 4)
+```
+
+The Augmented Dickey-Fuller test was conducted on both training series using a lag order of five. For commercial electricity sales, the test produced a statistic of −2.3301 and a p-value of 0.4383. Therefore, we fail to reject the null hypothesis of a unit root at the 5% significance level.
+
+For real electricity prices, the test statistic was −3.9829, with a p-value of 0.01152. The null hypothesis of a unit root is rejected, providing evidence against unit-root non-stationarity under the specified test regression.
+
+However, rejecting the unit-root hypothesis does not establish all conditions of weak stationarity. Further diagnostics are necessary to determine appropriate transformations and differencing orders for both series.
+
+## Autocorrelation Function (ACF)
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+
+ggAcf(sales_train, lag.max = 48) +
+    labs(
+        title = "ACF of Commercial Electricity Sales"
+    ) +
+    theme_minimal()
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+
+ggAcf(price_train, lag.max = 48) +
+    labs(
+        title = "ACF of Real Electricity Prices"
+    ) +
+    theme_minimal()
+```
+
+The ACF of commercial electricity sales exhibits strong positive autocorrelation at short lags and a gradual decline over longer lags. Recurring local peaks around lags 12, 24, and 36 provide additional evidence of annual seasonality.
+
+Real electricity prices also exhibit persistent positive autocorrelation, indicating substantial temporal dependence. However, their ACF does not display equally clear recurring seasonal peaks.
+
+These results are consistent with the STL decomposition and motivate the investigation of seasonal differencing for electricity sales and alternative non-seasonal model specifications for real electricity prices.
+
+## Partial Autocorrelation Function (PACF)
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+
+ggPacf(sales_train, lag.max = 48) +
+    labs(
+        title = "PACF of Commercial Electricity Sales"
+    ) +
+    theme_minimal()
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4
+
+ggPacf(price_train, lag.max = 48) +
+    labs(
+        title = "PACF of Real Electricity Prices"
+    ) +
+    theme_minimal()
+```
+
+The PACF of commercial electricity sales shows a dominant first-lag spike and additional significant correlations at several subsequent lags. However, the presence of trend and seasonality in the original series complicates the direct identification of autoregressive orders.
+
+For real electricity prices, the PACF is dominated by a strong first-lag correlation, followed by substantially weaker correlations at most subsequent lags. This pattern suggests that a low-order autoregressive model, such as AR(1), may provide a reasonable initial candidate.
+
+Final autoregressive and moving-average orders will be determined after appropriate transformations and differencing, followed by model comparison and residual diagnostics.
+
+## Lag Plots
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+gglagplot(
+    sales_train,
+    lags = 12,
+    do.lines = FALSE
+) +
+    labs(title = "Lag Plots of Electricity Sales") +
+    theme_minimal()
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+gglagplot(
+    price_train,
+    lags = 12,
+    do.lines = FALSE
+) +
+    labs(title = "Lag Plots of Real Electricity Prices") +
+    theme_minimal()
+```
+
+The lag plots provide additional visual evidence of temporal dependence in both series. Commercial electricity sales exhibit strong positive relationships at short lags and a pronounced relationship at lag 12, consistent with recurring annual demand patterns.
+
+Real electricity prices display a particularly strong relationship between consecutive monthly observations, with increasing dispersion at longer lags.
+
+These patterns reinforce the need for time series models that explicitly account for temporal dependence. Nevertheless, correlations in the original series may partly reflect shared trends rather than stationary autoregressive relationships.
+
+# Transformation and Differencing
+
+## Log Transformation
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+log_sales_train <- log(sales_train)
+
+p_original <- autoplot(sales_train / 1e6) +
+    labs(
+        title = "Original Electricity Sales",
+        x = NULL,
+        y = "Million MWh"
+    ) +
+    theme_minimal()
+
+p_log <- autoplot(log_sales_train) +
+    labs(
+        title = "Log-Transformed Electricity Sales",
+        x = "Year",
+        y = "Log Sales"
+    ) +
+    theme_minimal()
+
+p_original / p_log
+```
+
+The logarithmic transformation compresses the magnitude of electricity sales fluctuations and appears to reduce differences in variability between earlier and later periods. However, the transformed series continues to exhibit a pronounced upward trend and recurring annual fluctuations.
+
+Therefore, logarithmic transformation alone is insufficient to achieve stationarity, motivating the application of regular and seasonal differencing.
+
+## Determining Differencing Orders
+
+```{r}
+# KPSS tests
+kpss.test(log_sales_train, null = "Level")
+kpss.test(price_train, null = "Level")
+
+# Determine seasonal differencing first
+D_sales <- nsdiffs(
+    log_sales_train,
+    test = "seas"
+)
+
+D_price <- nsdiffs(
+    price_train,
+    test = "seas"
+)
+
+# Apply seasonal differencing if needed
+sales_seasonal <- if (D_sales > 0) {
+    diff(
+        log_sales_train,
+        lag = 12,
+        differences = D_sales
+    )
+} else {
+    log_sales_train
+}
+
+price_seasonal <- if (D_price > 0) {
+    diff(
+        price_train,
+        lag = 12,
+        differences = D_price
+    )
+} else {
+    price_train
+}
+
+# Determine regular differencing
+d_sales <- ndiffs(
+    sales_seasonal,
+    test = "kpss"
+)
+
+d_price <- ndiffs(
+    price_seasonal,
+    test = "kpss"
+)
+
+differencing_results <- tibble(
+    Series = c(
+        "Log Electricity Sales",
+        "Real Electricity Price"
+    ),
+    Regular_Differencing = c(d_sales, d_price),
+    Seasonal_Differencing = c(D_sales, D_price)
+)
+
+kable(differencing_results)
+```
+
+The KPSS tests reject the null hypothesis of level stationarity for both logarithmically transformed electricity sales and real electricity prices.
+
+The differencing diagnostics recommend one regular difference and one seasonal difference for electricity sales (d = 1, D = 1), reflecting the presence of both long-term growth and annual seasonality.
+
+For real electricity prices, one regular difference is recommended without seasonal differencing (d = 1, D = 0). This result is consistent with the relatively weak seasonal component identified in the STL decomposition.
+
+## Applying Differencing
+
+```{r}
+sales_stationary <- if (d_sales > 0) {
+    diff(
+        sales_seasonal,
+        differences = d_sales
+    )
+} else {
+    sales_seasonal
+}
+
+price_stationary <- if (d_price > 0) {
+    diff(
+        price_seasonal,
+        differences = d_price
+    )
+} else {
+    price_seasonal
+}
+
+p_sales_diff <- autoplot(sales_stationary) +
+    labs(
+        title = "Transformed Electricity Sales",
+        subtitle = paste(
+            "Regular differencing =", d_sales,
+            "| Seasonal differencing =", D_sales
+        ),
+        x = NULL,
+        y = "Transformed Sales"
+    ) +
+    theme_minimal()
+
+p_price_diff <- autoplot(price_stationary) +
+    labs(
+        title = "Transformed Real Electricity Prices",
+        subtitle = paste(
+            "Regular differencing =", d_price,
+            "| Seasonal differencing =", D_price
+        ),
+        x = "Year",
+        y = "Transformed Price"
+    ) +
+    theme_minimal()
+
+p_sales_diff / p_price_diff
+```
+
+Following the application of the recommended differencing orders, both transformed series fluctuate approximately around zero without the pronounced long-term trends observed in the original data.
+
+The recurring annual pattern in electricity sales is substantially reduced after seasonal differencing. However, both series continue to exhibit periods of elevated variability, particularly after 2020.
+
+These observations suggest that differencing improves the stationarity of the series, although potential changes in volatility remain an important consideration for subsequent model diagnostics.
+
+## Stationarity After Transformation
+
+```{r}
+adf_sales_after <- adf.test(sales_stationary)
+adf_price_after <- adf.test(price_stationary)
+
+kpss_sales_after <- kpss.test(
+    sales_stationary,
+    null = "Level"
+)
+
+kpss_price_after <- kpss.test(
+    price_stationary,
+    null = "Level"
+)
+
+stationarity_results <- tibble(
+    Series = c(
+        "Electricity Sales",
+        "Real Electricity Price"
+    ),
+    ADF_Before = c(
+        adf_sales$p.value,
+        adf_price$p.value
+    ),
+    ADF_After = c(
+        adf_sales_after$p.value,
+        adf_price_after$p.value
+    ),
+    KPSS_After = c(
+        kpss_sales_after$p.value,
+        kpss_price_after$p.value
+    )
+)
+
+kable(stationarity_results, digits = 4)
+```
+
+After transformation and differencing, both series produce reported ADF p-values of 0.01 and KPSS p-values of 0.10.
+
+At the 5% significance level, the ADF tests reject the null hypothesis of a unit root, while the KPSS tests fail to reject the null hypothesis of level stationarity.
+
+The agreement between these complementary tests provides statistical support for the selected differencing orders. Nevertheless, stationarity tests do not guarantee constant variance or the absence of structural changes. These issues will be further examined through model diagnostics.
+
+## ACF and PACF After Differencing
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+sales_acf <- ggAcf(
+    sales_stationary,
+    lag.max = 48
+) +
+    labs(title = "ACF of Transformed Electricity Sales") +
+    theme_minimal()
+
+sales_pacf <- ggPacf(
+    sales_stationary,
+    lag.max = 48
+) +
+    labs(title = "PACF of Transformed Electricity Sales") +
+    theme_minimal()
+
+sales_acf / sales_pacf
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+price_acf <- ggAcf(
+    price_stationary,
+    lag.max = 48
+) +
+    labs(title = "ACF of Transformed Real Electricity Prices") +
+    theme_minimal()
+
+price_pacf <- ggPacf(
+    price_stationary,
+    lag.max = 48
+) +
+    labs(title = "PACF of Transformed Real Electricity Prices") +
+    theme_minimal()
+
+price_acf / price_pacf
+```
+
+The ACF of transformed electricity sales displays pronounced negative spikes at lags 1 and 12, while the PACF exhibits a more gradual pattern across the initial lags. These characteristics motivate a seasonal moving-average specification, particularly SARIMA(0,1,1)(0,1,1) with a seasonal period of 12.
+
+For differenced real electricity prices, the ACF shows a notable negative first-lag correlation, suggesting that ARIMA(0,1,1) may provide a reasonable initial model.
+
+These specifications are treated as candidate models rather than definitive selections. Alternative models will be evaluated using information criteria, residual diagnostics, and forecasting performance.
+
+# ARIMA Model Development
+
+## Manual SARIMA Models for Electricity Sales
+
+```{r}
+sales_m1 <- Arima(
+    sales_train,
+    order = c(0, 1, 1),
+    seasonal = list(
+        order = c(0, 1, 1),
+        period = 12
+    ),
+    lambda = 0,
+    biasadj = TRUE,
+    method = "ML"
+)
+
+sales_m2 <- Arima(
+    sales_train,
+    order = c(1, 1, 1),
+    seasonal = list(
+        order = c(0, 1, 1),
+        period = 12
+    ),
+    lambda = 0,
+    biasadj = TRUE,
+    method = "ML"
+)
+
+sales_m3 <- Arima(
+    sales_train,
+    order = c(0, 1, 1),
+    seasonal = list(
+        order = c(1, 1, 1),
+        period = 12
+    ),
+    lambda = 0,
+    biasadj = TRUE,
+    method = "ML"
+)
+
+sales_m4 <- Arima(
+    sales_train,
+    order = c(1, 0, 1),
+    seasonal = list(
+        order = c(0, 1, 1),
+        period = 12
+    ),
+    lambda = 0,
+    biasadj = TRUE,
+    method = "ML"
+)
+
+summary(sales_m1)
+```
+
+## Manual ARIMA Models for Real Electricity Prices
+
+```{r}
+price_m1 <- Arima(
+    price_train,
+    order = c(0, 1, 1),
+    method = "ML"
+)
+
+price_m2 <- Arima(
+    price_train,
+    order = c(1, 1, 0),
+    method = "ML"
+)
+
+price_m3 <- Arima(
+    price_train,
+    order = c(1, 1, 1),
+    method = "ML"
+)
+
+price_m4 <- Arima(
+    price_train,
+    order = c(1, 0, 0),
+    method = "ML"
+)
+
+summary(price_m1)
+```
+
+## Automatic ARIMA Model Selection
+
+```{r}
+#| warning: true
+
+sales_auto <- auto.arima(
+    sales_train,
+    seasonal = TRUE,
+    lambda = 0,
+    biasadj = TRUE,
+    stepwise = FALSE,
+    approximation = FALSE,
+    ic = "aicc"
+)
+
+price_auto <- auto.arima(
+    price_train,
+    seasonal = TRUE,
+    stepwise = FALSE,
+    approximation = FALSE,
+    ic = "aicc"
+)
+
+summary(sales_auto)
+summary(price_auto)
+```
+
+Automatic model selection identifies a SARIMA(0,1,2)(2,1,1) model with a seasonal period of 12 for commercial electricity sales and an ARIMA(2,1,2) model with drift for real electricity prices.
+
+The automatically selected differencing orders are consistent with the preceding stationarity diagnostics. However, the automatic models introduce additional autoregressive and moving-average parameters compared with the manually specified models.
+
+Although these additional parameters may improve in-sample fit, their contribution to out-of-sample forecasting accuracy remains to be evaluated.
+
+## Model Comparison Using Information Criteria
+
+```{r}
+sales_models <- list(
+    "Manual S1" = sales_m1,
+    "Manual S2" = sales_m2,
+    "Manual S3" = sales_m3,
+    "Manual S4" = sales_m4,
+    "Auto ARIMA" = sales_auto
+)
+
+price_models <- list(
+    "Manual P1" = price_m1,
+    "Manual P2" = price_m2,
+    "Manual P3" = price_m3,
+    "Manual P4" = price_m4,
+    "Auto ARIMA" = price_auto
+)
+
+compare_models <- function(models) {
+    imap_dfr(models, function(model, name) {
+        orders <- arimaorder(model)
+
+        tibble(
+            Model = name,
+            Specification = paste(
+                orders,
+                collapse = ", "
+            ),
+            d = unname(orders["d"]),
+            D = if ("D" %in% names(orders)) {
+                unname(orders["D"])
+            } else {
+                0
+            },
+            AIC = model$aic,
+            AICc = model$aicc,
+            BIC = model$bic
+        )
+    }) |>
+        group_by(d, D) |>
+        mutate(
+            Delta_AICc = AICc - min(AICc)
+        ) |>
+        arrange(d, D, AICc) |>
+        ungroup()
+}
+
+sales_comparison <- compare_models(sales_models)
+price_comparison <- compare_models(price_models)
+
+kable(
+    sales_comparison,
+    digits = 3,
+    caption = "SARIMA Model Comparison for Electricity Sales"
+)
+
+kable(
+    price_comparison,
+    digits = 3,
+    caption = "ARIMA Model Comparison for Real Electricity Prices"
+)
+```
+
+For electricity sales, the automatically selected SARIMA model achieves the lowest AICc among models with identical differencing orders. However, the simpler SARIMA(0,1,1)(0,1,1) model achieves the lowest BIC within the same group, reflecting the stronger complexity penalty imposed by BIC.
+
+For real electricity prices, the difference in AICc between the automatic ARIMA model and the manually specified ARIMA(0,1,1) model is only 0.088. The simpler model also achieves a substantially lower BIC, suggesting that additional model complexity may not be justified.
+
+These findings highlight the trade-off between goodness of fit and model parsimony. Final model selection requires residual diagnostics and out-of-sample forecast evaluation rather than reliance on information criteria alone.
+
+## Benchmark Forecasting Models
+
+```{r}
+h_sales <- length(sales_test)
+h_price <- length(price_test)
+
+# Seasonal naive benchmark for sales
+sales_baseline <- snaive(
+    sales_train,
+    h = h_sales
+)
+
+# Naive benchmark for prices
+price_baseline <- naive(
+    price_train,
+    h = h_price
+)
+
+autoplot(sales_baseline) +
+    autolayer(
+        sales_test,
+        series = "Actual"
+    ) +
+    labs(
+        title = "Seasonal Naive Benchmark: Electricity Sales",
+        x = "Year",
+        y = "Electricity Sales (MWh)"
+    ) +
+    theme_minimal()
+
+autoplot(price_baseline) +
+    autolayer(
+        price_test,
+        series = "Actual"
+    ) +
+    labs(
+        title = "Naive Benchmark: Real Electricity Prices",
+        x = "Year",
+        y = "Real Price (2025 Cents/kWh)"
+    ) +
+    theme_minimal()
+```
+
+The seasonal naive benchmark reproduces the annual consumption cycle but appears to underestimate electricity sales during much of the testing period because it does not explicitly account for continued demand growth.
+
+Similarly, the naive price benchmark produces a constant point forecast based on the final training observation, failing to capture the subsequent increase in real electricity prices during 2025–2026.
+
+These limitations motivate the evaluation of more sophisticated forecasting models. However, their predictive improvements must be established quantitatively using out-of-sample forecast errors.
+
+# Residual Diagnostics
+
+## Ljung-Box Test
+
+```{r}
+residual_diagnostics <- function(models) {
+    imap_dfr(models, function(model, name) {
+        res <- na.omit(residuals(model))
+
+        orders <- arimaorder(model)
+
+        fit_df <- sum(
+            orders[names(orders) %in%
+                c("p", "q", "P", "Q")]
+        )
+
+        lb <- Box.test(
+            res,
+            lag = 24,
+            type = "Ljung-Box",
+            fitdf = fit_df
+        )
+
+        tibble(
+            Model = name,
+            Residual_Mean = mean(res),
+            Residual_SD = sd(res),
+            Ljung_Box_Statistic = unname(lb$statistic),
+            DF = unname(lb$parameter),
+            P_Value = lb$p.value,
+            Decision = if_else(
+                lb$p.value > 0.05,
+                "Fail to reject H0",
+                "Reject H0"
+            )
+        )
+    })
+}
+
+sales_diagnostics <- residual_diagnostics(
+    sales_models
+)
+
+price_diagnostics <- residual_diagnostics(
+    price_models
+)
+
+kable(
+    sales_diagnostics,
+    digits = 4,
+    caption = "Residual Diagnostics for Electricity Sales"
+)
+
+kable(
+    price_diagnostics,
+    digits = 4,
+    caption = "Residual Diagnostics for Real Electricity Prices"
+)
+```
+
+All five candidate models for commercial electricity sales fail to reject the null hypothesis of the Ljung-Box test at the 5% significance level, suggesting that no statistically significant overall residual autocorrelation remains within the first 24 lags.
+
+For real electricity prices, however, all four manually specified ARIMA models reject the null hypothesis. Only the automatically selected ARIMA(2,1,2) model with drift satisfies this diagnostic criterion, with a p-value of 0.1352.
+
+These findings suggest that electricity price dynamics are more difficult to capture adequately using the manually specified models.
+
+## Residual Diagnostics for Electricity Sales
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    sales_m1,
+    lag = 24
+)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    sales_auto,
+    lag = 24
+)
+```
+
+The residuals of both the manually specified SARIMA model and the automatically selected SARIMA model fluctuate approximately around zero without an obvious systematic trend.
+
+The automatic model exhibits relatively weak residual autocorrelation, consistent with its Ljung-Box test result. Nevertheless, several periods of elevated residual variability remain, particularly around and after 2020.
+
+Overall, the residual diagnostics suggest that both models provide reasonable representations of the historical electricity sales dynamics.
+
+## Residual Diagnostics for Real Electricity Prices
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    price_m1,
+    lag = 24
+)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    price_auto,
+    lag = 24
+)
+```
+
+The residuals of real electricity price models exhibit greater variability after 2020, together with several substantial positive and negative shocks.
+
+Although the automatically selected ARIMA model reduces residual autocorrelation relative to the manually specified model, periods of elevated volatility remain evident.
+
+These patterns suggest that historical electricity prices may be influenced by changing market conditions and external shocks that are not fully captured by a univariate ARIMA framework.
+
+## Residual Normality
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+qq_residuals <- function(model, model_name) {
+    tibble(
+        residual = as.numeric(
+            na.omit(residuals(model))
+        )
+    ) |>
+        ggplot(aes(sample = residual)) +
+        stat_qq(color = "#2166AC") +
+        stat_qq_line(color = "#D6604D") +
+        labs(
+            title = model_name,
+            x = "Theoretical Quantiles",
+            y = "Sample Quantiles"
+        ) +
+        theme_minimal()
+}
+
+p1 <- qq_residuals(sales_m1, "Sales: Manual SARIMA")
+p2 <- qq_residuals(sales_auto, "Sales: Auto ARIMA")
+p3 <- qq_residuals(price_m1, "Price: Manual ARIMA")
+p4 <- qq_residuals(price_auto, "Price: Auto ARIMA")
+
+(p1 | p2) / (p3 | p4)
+```
+
+```{r}
+normality_results <- tibble(
+    Model = c(
+        "Sales Manual S1",
+        "Sales Auto ARIMA",
+        "Price Manual P1",
+        "Price Auto ARIMA"
+    ),
+    P_Value = c(
+        shapiro.test(na.omit(residuals(sales_m1)))$p.value,
+        shapiro.test(na.omit(residuals(sales_auto)))$p.value,
+        shapiro.test(na.omit(residuals(price_m1)))$p.value,
+        shapiro.test(na.omit(residuals(price_auto)))$p.value
+    )
+)
+
+kable(
+    normality_results,
+    digits = 6,
+    caption = "Shapiro-Wilk Tests of Residual Normality"
+)
+```
+
+The Shapiro-Wilk tests fail to reject residual normality for both electricity sales models. Their Q-Q plots also demonstrate relatively close agreement with the theoretical normal distribution.
+
+In contrast, residual normality is rejected for both real electricity price models. The corresponding Q-Q plots exhibit substantial deviations in the tails, suggesting the presence of heavy-tailed residual distributions and extreme price shocks.
+
+Although non-normal residuals do not necessarily invalidate point forecasts, they may reduce the reliability of prediction intervals constructed under Gaussian assumptions. Consequently, electricity price forecasts should be interpreted with greater caution.
+
+# Out-of-Sample Forecast Evaluation
+
+## Generate Forecasts
+
+```{r}
+sales_forecasts <- map(
+    sales_models,
+    function(model) {
+        forecast(
+            model,
+            h = length(sales_test),
+            level = c(80, 95)
+        )
+    }
+)
+
+price_forecasts <- map(
+    price_models,
+    function(model) {
+        forecast(
+            model,
+            h = length(price_test),
+            level = c(80, 95)
+        )
+    }
+)
+
+# Add benchmark models
+sales_forecasts[["Seasonal Naive"]] <- sales_baseline
+
+price_forecasts[["Naive"]] <- price_baseline
+```
+
+All five SARIMA models substantially outperform the seasonal naive benchmark during the 20-month evaluation period.
+
+The automatically selected SARIMA(0,1,2)(2,1,1) model achieves the lowest RMSE of 293,026 MWh, representing a 62.69% reduction relative to the seasonal naive benchmark. Its MAPE is approximately 3.46%.
+
+Although the simpler SARIMA model achieves slightly lower MAE and MAPE values, the automatic model provides the lowest RMSE and the smallest mean forecast error.
+
+All candidate models exhibit positive mean errors, indicating systematic underprediction of electricity sales during the evaluation period. This finding suggests that recent demand growth may have exceeded the historical dynamics captured by the models.
+
+## Forecast Accuracy Comparison
+
+```{r}
+evaluate_forecasts <- function(
+    forecasts, actual, training, scale_lag) {
+    scale_error <- mean(
+        abs(diff(training, lag = scale_lag))
+    )
+
+    imap_dfr(forecasts, function(fc, name) {
+        stopifnot(
+            length(actual) == length(fc$mean),
+            isTRUE(all.equal(
+                time(actual),
+                time(fc$mean)
+            ))
+        )
+
+        observed <- as.numeric(actual)
+        predicted <- as.numeric(fc$mean)
+
+        errors <- observed - predicted
+
+        tibble(
+            Model = name,
+            ME = mean(errors),
+            RMSE = sqrt(mean(errors^2)),
+            MAE = mean(abs(errors)),
+            MAPE = mean(
+                abs(errors / observed)
+            ) * 100,
+            MASE = mean(abs(errors)) / scale_error
+        )
+    }) |>
+        arrange(RMSE)
+}
+
+sales_accuracy <- evaluate_forecasts(
+    sales_forecasts,
+    sales_test,
+    sales_train,
+    scale_lag = 12
+)
+
+price_accuracy <- evaluate_forecasts(
+    price_forecasts,
+    price_test,
+    price_train,
+    scale_lag = 1
+)
+
+kable(
+    sales_accuracy,
+    digits = 3,
+    caption = "Out-of-Sample Forecast Accuracy: Electricity Sales"
+)
+
+kable(
+    price_accuracy,
+    digits = 3,
+    caption = "Out-of-Sample Forecast Accuracy: Real Electricity Prices"
+)
+```
+
+The forecasting results for real electricity prices differ substantially from those for electricity sales.
+
+The manually specified ARIMA(1,0,0) model achieves the lowest out-of-sample RMSE of 1.028 cents per kWh, outperforming the naive benchmark by 34.00%.
+
+In contrast, the automatically selected ARIMA(2,1,2) model with drift performs worse than the naive benchmark, despite achieving the lowest AICc among models with the same differencing orders.
+
+One possible explanation is that the negative estimated drift reflects the historical decline in real electricity prices, whereas the evaluation period experiences a substantial price recovery. The mean-reverting structure of the ARIMA(1,0,0) model may better accommodate this reversal.
+
+These results demonstrate that favorable in-sample model selection criteria do not necessarily translate into superior forecasting performance under changing market conditions.
+
+## Visual Comparison of Forecast Accuracy
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+ggplot(
+    sales_accuracy,
+    aes(
+        x = reorder(Model, RMSE),
+        y = RMSE / 1e6,
+        fill = Model == "Seasonal Naive"
+    )
+) +
+    geom_col(width = 0.65) +
+    coord_flip() +
+    scale_fill_manual(
+        values = c(
+            "TRUE" = "#A6A6A6",
+            "FALSE" = "#2166AC"
+        )
+    ) +
+    labs(
+        title = "Electricity Sales Forecast Accuracy",
+        subtitle = "Out-of-sample RMSE, January 2025 – August 2026",
+        x = NULL,
+        y = "RMSE (Million MWh)"
+    ) +
+    theme_minimal() +
+    theme(legend.position = "none")
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+
+ggplot(
+    price_accuracy,
+    aes(
+        x = reorder(Model, RMSE),
+        y = RMSE,
+        fill = Model == "Naive"
+    )
+) +
+    geom_col(width = 0.65) +
+    coord_flip() +
+    scale_fill_manual(
+        values = c(
+            "TRUE" = "#A6A6A6",
+            "FALSE" = "#D6604D"
+        )
+    ) +
+    labs(
+        title = "Real Electricity Price Forecast Accuracy",
+        subtitle = "Out-of-sample RMSE, January 2025 – August 2026",
+        x = NULL,
+        y = "RMSE (2025 Cents/kWh)"
+    ) +
+    theme_minimal() +
+    theme(legend.position = "none")
+```
+
+## Improvement Over Benchmark
+
+```{r}
+sales_benchmark_rmse <- sales_accuracy |>
+    filter(Model == "Seasonal Naive") |>
+    pull(RMSE)
+
+price_benchmark_rmse <- price_accuracy |>
+    filter(Model == "Naive") |>
+    pull(RMSE)
+
+sales_improvement <- sales_accuracy |>
+    mutate(
+        RMSE_Improvement_Pct =
+            100 * (1 - RMSE / sales_benchmark_rmse)
+    ) |>
+    select(Model, RMSE, RMSE_Improvement_Pct)
+
+price_improvement <- price_accuracy |>
+    mutate(
+        RMSE_Improvement_Pct =
+            100 * (1 - RMSE / price_benchmark_rmse)
+    ) |>
+    select(Model, RMSE, RMSE_Improvement_Pct)
+
+kable(sales_improvement, digits = 2)
+
+kable(price_improvement, digits = 2)
+```
+
+# Additional Model Development and Final Model Selection
+
+## Additional Mean-Reverting Models for Prices
+
+```{r}
+price_m6 <- Arima(
+    price_train,
+    order = c(2, 0, 0),
+    include.mean = TRUE,
+    method = "ML"
+)
+
+price_m7 <- Arima(
+    price_train,
+    order = c(1, 0, 1),
+    include.mean = TRUE,
+    method = "ML"
+)
+
+price_m8 <- Arima(
+    price_train,
+    order = c(2, 0, 1),
+    include.mean = TRUE,
+    method = "ML"
+)
+
+price_m9 <- auto.arima(
+    price_train,
+    d = 0,
+    D = 0,
+    seasonal = TRUE,
+    stepwise = FALSE,
+    approximation = FALSE,
+    ic = "aicc"
+)
+
+summary(price_m9)
+```
+
+## Comparison of Additional Price Models
+
+```{r}
+price_extended_models <- c(
+    price_models,
+    list(
+        "Manual P6" = price_m6,
+        "Manual P7" = price_m7,
+        "Manual P8" = price_m8,
+        "Auto ARIMA d=0" = price_m9
+    )
+)
+
+price_extended_comparison <- compare_models(
+    price_extended_models
+)
+
+price_extended_diagnostics <- residual_diagnostics(
+    price_extended_models
+)
+
+price_extended_forecasts <- map(
+    price_extended_models,
+    function(model) {
+        forecast(
+            model,
+            h = length(price_test),
+            level = c(80, 95)
+        )
+    }
+)
+
+price_extended_forecasts[["Naive"]] <- price_baseline
+
+price_extended_accuracy <- evaluate_forecasts(
+    price_extended_forecasts,
+    price_test,
+    price_train,
+    scale_lag = 1
+)
+
+kable(
+    price_extended_comparison,
+    digits = 3,
+    caption = "Extended Price Model Comparison"
+)
+
+kable(
+    price_extended_diagnostics,
+    digits = 4,
+    caption = "Extended Price Model Residual Diagnostics"
+)
+
+kable(
+    price_extended_accuracy,
+    digits = 3,
+    caption = "Extended Price Forecast Accuracy"
+)
+```
+
+## Combined Model Selection Criteria
+
+```{r}
+price_selection <- price_extended_accuracy |>
+    left_join(
+        price_extended_diagnostics |>
+            select(Model, P_Value),
+        by = "Model"
+    ) |>
+    left_join(
+        price_extended_comparison |>
+            select(Model, d, D, AICc, BIC),
+        by = "Model"
+    ) |>
+    mutate(
+        RMSE_Improvement_Pct =
+            100 * (1 - RMSE / price_benchmark_rmse),
+        Residual_Diagnostic = case_when(
+            is.na(P_Value) ~ "Benchmark",
+            P_Value > 0.05 ~ "Pass",
+            TRUE ~ "Fail"
+        )
+    ) |>
+    select(
+        Model, d, D,
+        AICc, BIC,
+        RMSE, MAE, MAPE,
+        RMSE_Improvement_Pct,
+        P_Value,
+        Residual_Diagnostic
+    ) |>
+    arrange(RMSE)
+
+kable(
+    price_selection,
+    digits = 3,
+    caption = "Final Price Model Selection Criteria"
+)
+```
+
+The additional model comparison identifies an ARIMA(1,0,3) model with a non-zero mean as a reasonable compromise between forecast accuracy and residual adequacy.
+
+Although the simpler ARIMA(1,0,0) model achieves the lowest holdout RMSE, its residuals exhibit statistically significant autocorrelation. In contrast, the ARIMA(1,0,3) model fails to reject the null hypothesis of the Ljung-Box test (p = 0.1455), while reducing RMSE by 24.87% relative to the naive benchmark.
+
+Among the candidate models that satisfy the residual autocorrelation criterion, ARIMA(1,0,3) achieves the lowest holdout RMSE. It also achieves the lowest AICc among models with identical non-differenced specifications.
+
+The estimated autoregressive coefficient of 0.9662 indicates strong persistence in real electricity prices. However, its proximity to unity and the conflicting stationarity test results suggest that the assumed mean-reverting behavior should be interpreted cautiously.
+
+Therefore, ARIMA(1,0,3) is selected as the preferred candidate for future real electricity price forecasting, subject to further diagnostics after refitting the model using the complete dataset.
+
+## Diagnostics of the Best Initial Price Model
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    price_m4,
+    lag = 24
+)
+
+qq_residuals(
+    price_m4,
+    "Price: ARIMA(1,0,0)"
+)
+
+shapiro.test(
+    na.omit(residuals(price_m4))
+)
+```
+
+The initial forecasting results motivate an additional investigation of mean-reverting price models. However, because these specifications are developed after examining the holdout forecasting results, the holdout period also serves as a model selection dataset.
+
+Consequently, the reported forecasting errors should not be interpreted as completely independent estimates of future generalization performance. Further validation using rolling-origin cross-validation would provide a more robust assessment of model stability.
+
+# Future Forecasting
+
+## Refit the Final Electricity Sales Model
+
+```{r}
+sales_final <- Arima(
+    sales_ts,
+    order = c(0, 1, 2),
+    seasonal = list(
+        order = c(2, 1, 1),
+        period = 12
+    ),
+    lambda = 0,
+    biasadj = TRUE,
+    method = "ML"
+)
+
+summary(sales_final)
+
+checkresiduals(
+    sales_final,
+    lag = 24
+)
+```
+
+## Future Electricity Sales Forecast
+
+```{r}
+sales_future <- forecast(
+    sales_final,
+    h = 36,
+    level = c(80, 95),
+    biasadj = TRUE
+)
+
+sales_future
+```
+
+## Visualization of Future Electricity Sales
+
+```{r}
+#| fig-width: 11
+#| fig-height: 6
+
+autoplot(sales_future) +
+    labs(
+        title = "Forecast of Virginia Commercial Electricity Sales",
+        subtitle = "September 2026 – August 2029",
+        x = "Year",
+        y = "Electricity Sales (Million MWh)",
+        caption = paste(
+            "Source: EIA Form 861M.",
+            "Shaded areas represent 80% and 95% prediction intervals."
+        )
+    ) +
+    scale_y_continuous(
+        labels = function(x) {
+            scales::number(x / 1e6, accuracy = 0.1)
+        }
+    ) +
+    theme_minimal()
+```
+
+## Annual Electricity Demand Forecast
+
+```{r}
+sales_future_df <- tibble(
+    date = seq(
+        as.Date("2026-09-01"),
+        by = "month",
+        length.out = 36
+    ),
+    forecast_sales = as.numeric(
+        sales_future$mean
+    ),
+    lower_80 = as.numeric(
+        sales_future$lower[, "80%"]
+    ),
+    upper_80 = as.numeric(
+        sales_future$upper[, "80%"]
+    ),
+    lower_95 = as.numeric(
+        sales_future$lower[, "95%"]
+    ),
+    upper_95 = as.numeric(
+        sales_future$upper[, "95%"]
+    )
+)
+
+sales_2025_actual <- va_data |>
+    filter(year(date) == 2025) |>
+    summarise(total = sum(sales)) |>
+    pull(total)
+
+annual_sales_forecast <- bind_rows(
+    va_data |>
+        filter(year(date) >= 2025) |>
+        transmute(
+            date,
+            sales = sales,
+            Type = "Actual"
+        ),
+    sales_future_df |>
+        transmute(
+            date,
+            sales = forecast_sales,
+            Type = "Forecast"
+        )
+) |>
+    mutate(Year = year(date)) |>
+    group_by(Year) |>
+    summarise(
+        Months = n(),
+        Forecast_Months = sum(Type == "Forecast"),
+        Total_Sales_MWh = sum(sales),
+        Total_Sales_TWh = sum(sales) / 1e6,
+        .groups = "drop"
+    ) |>
+    filter(Months == 12) |>
+    mutate(
+        Growth_vs_2025_Pct =
+            100 * (
+                Total_Sales_MWh / sales_2025_actual - 1
+            ),
+        YoY_Growth_Pct =
+            100 * (
+                Total_Sales_MWh / lag(Total_Sales_MWh) - 1
+            )
+    )
+
+kable(
+    annual_sales_forecast,
+    digits = 2,
+    caption = "Annual Commercial Electricity Demand in Virginia"
+)
+```
+
+## Annual Electricity Demand Comparison
+
+```{r}
+#| fig-width: 9
+#| fig-height: 5
+
+annual_sales_forecast |>
+    mutate(
+        Status = case_when(
+            Forecast_Months == 0 ~ "Actual",
+            Forecast_Months == 12 ~ "Forecast",
+            TRUE ~ "Actual + Forecast"
+        )
+    ) |>
+    ggplot(
+        aes(
+            x = factor(Year),
+            y = Total_Sales_TWh,
+            fill = Status
+        )
+    ) +
+    geom_col(width = 0.65) +
+    geom_text(
+        aes(
+            label = sprintf("%.2f", Total_Sales_TWh)
+        ),
+        vjust = -0.5
+    ) +
+    scale_fill_manual(
+        values = c(
+            "Actual" = "#444444",
+            "Actual + Forecast" = "#90B5D8",
+            "Forecast" = "#2166AC"
+        )
+    ) +
+    scale_y_continuous(
+        expand = expansion(mult = c(0, 0.12))
+    ) +
+    labs(
+        title = "Annual Commercial Electricity Demand in Virginia",
+        subtitle = "Historical and forecasted annual electricity sales",
+        x = "Year",
+        y = "Electricity Sales (TWh)",
+        fill = NULL
+    ) +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+```
+
+The selected SARIMA model projects continued growth in Virginia's commercial electricity demand over the next three years, while preserving the strong seasonal patterns observed in the historical data.
+
+Annual commercial electricity sales are projected to increase from 86.62 TWh in 2025 to 89.40 TWh in 2026, 94.89 TWh in 2027, and 102.05 TWh in 2028. The 2028 forecast represents an increase of approximately 17.81% relative to 2025, equivalent to a compound annual growth rate of approximately 5.62%.
+
+The monthly forecasts continue to exhibit pronounced summer peaks, consistent with the historical seasonal structure of electricity consumption.
+
+However, prediction intervals widen as the forecast horizon increases. By August 2029, monthly commercial electricity sales are projected to reach approximately 10.48 million MWh, with a 95% prediction interval ranging from 8.56 to 12.69 million MWh.
+
+These projections suggest sustained growth in commercial electricity demand, although the precise magnitude of future growth remains uncertain. The forecasts represent an extrapolation of historical demand dynamics rather than a causal estimate of electricity consumption attributable to data center expansion.
+
+# Future Forecasting of Real Electricity Prices
+
+## Refit the Final Price Model
+
+```{r}
+price_final <- Arima(
+    price_ts,
+    order = c(1, 0, 3),
+    include.mean = TRUE,
+    method = "ML"
+)
+
+summary(price_final)
+```
+
+## Final Price Model Diagnostics
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+checkresiduals(
+    price_final,
+    lag = 24
+)
+```
+
+```{r}
+qq_residuals(
+    price_final,
+    "Final Price Model: ARIMA(1,0,3)"
+)
+
+shapiro.test(
+    na.omit(residuals(price_final))
+)
+```
+
+The selected ARIMA(1,0,3) model was refitted using all 200 monthly observations from January 2010 to August 2026.
+
+The Ljung-Box test produces a p-value of 0.0685, indicating insufficient evidence to reject the null hypothesis of no residual autocorrelation at the 5% significance level. However, the relatively marginal p-value suggests that some temporal dependence may remain.
+
+The Shapiro-Wilk test strongly rejects residual normality (p = 7.418 × 10⁻¹²). The Q-Q plot further reveals substantial deviations in the tails, suggesting that the model does not fully capture extreme price fluctuations. Residual volatility also appears to increase in more recent years.
+
+The estimated autoregressive coefficient of 0.9546 indicates strong persistence in real electricity prices. Under the model's mean-reverting structure, prices are expected to gradually converge toward an estimated long-run mean of 10.59 cents per kWh in 2025 dollars.
+
+Despite these limitations, the model is retained because it provides a reasonable balance between historical holdout forecasting accuracy and residual adequacy. Its forecasts should nevertheless be interpreted with caution.
+
+## Future Real Electricity Price Forecast
+
+```{r}
+price_future <- forecast(
+    price_final,
+    h = 36,
+    level = c(80, 95)
+)
+
+set.seed(5100)
+
+price_future_boot <- forecast(
+    price_final,
+    h = 36,
+    level = c(80, 95),
+    bootstrap = TRUE,
+    npaths = 10000
+)
+
+price_future_boot
+```
+
+Given the significant departure from residual normality, bootstrap prediction intervals were generated using 10,000 simulated paths as a sensitivity analysis.
+
+The Gaussian and bootstrap prediction intervals exhibit broadly similar widths and trajectories throughout the 36-month forecast horizon. This suggests that the estimated forecast uncertainty is relatively insensitive to the choice between these two interval construction methods under the fitted model.
+
+Nevertheless, residual bootstrapping relies on the assumption that historical innovations are sufficiently independent and representative of future shocks. The apparent increase in recent price volatility may violate this assumption. Consequently, neither method necessarily captures the full uncertainty associated with future structural changes or extreme electricity price shocks.
+
+## Visualization of Future Real Electricity Prices
+
+```{r}
+#| fig-width: 11
+#| fig-height: 6
+
+autoplot(price_future_boot) +
+    labs(
+        title = "Forecast of Virginia Real Electricity Prices",
+        subtitle = "September 2026 – August 2029",
+        x = "Year",
+        y = "Real Electricity Price (2025 Cents/kWh)",
+        caption = paste(
+            "Sources: EIA Form 861M and FRED CPIAUCSL.",
+            "Shaded areas represent 80% and 95% bootstrap prediction intervals."
+        )
+    ) +
+    theme_minimal()
+```
+
+The annual sales-weighted real electricity price is estimated to increase from 9.943 cents per kWh in 2025 to 10.869 cents per kWh in 2026, representing an increase of 9.31%.
+
+The model subsequently projects a gradual decline to 10.776 cents per kWh in 2027 and 10.697 cents per kWh in 2028. Despite this modest decline, the projected 2028 price remains 7.58% above the 2025 level.
+
+These results suggest that real commercial electricity prices may remain elevated relative to 2025 while gradually stabilizing over the forecast horizon. This trajectory reflects the mean-reverting structure of the selected ARIMA model rather than an explicit prediction of future electricity market conditions.
+
+## Prediction Interval Sensitivity Analysis
+
+```{r}
+#| fig-width: 11
+#| fig-height: 5
+
+price_interval_df <- tibble(
+    date = seq(
+        as.Date("2026-09-01"),
+        by = "month",
+        length.out = 36
+    ),
+    forecast = as.numeric(price_future$mean),
+    gaussian_lower = as.numeric(
+        price_future$lower[, "95%"]
+    ),
+    gaussian_upper = as.numeric(
+        price_future$upper[, "95%"]
+    ),
+    bootstrap_lower = as.numeric(
+        price_future_boot$lower[, "95%"]
+    ),
+    bootstrap_upper = as.numeric(
+        price_future_boot$upper[, "95%"]
+    )
+)
+
+ggplot(price_interval_df, aes(x = date)) +
+    geom_ribbon(
+        aes(
+            ymin = gaussian_lower,
+            ymax = gaussian_upper,
+            fill = "Gaussian"
+        ),
+        alpha = 0.20
+    ) +
+    geom_ribbon(
+        aes(
+            ymin = bootstrap_lower,
+            ymax = bootstrap_upper,
+            fill = "Bootstrap"
+        ),
+        alpha = 0.25
+    ) +
+    geom_line(
+        aes(y = forecast),
+        linewidth = 0.9,
+        color = "#333333"
+    ) +
+    scale_fill_manual(
+        values = c(
+            "Gaussian" = "#2166AC",
+            "Bootstrap" = "#D6604D"
+        )
+    ) +
+    labs(
+        title = "Gaussian vs. Bootstrap Prediction Intervals",
+        subtitle = "95% prediction intervals for real electricity prices",
+        x = "Year",
+        y = "Real Price (2025 Cents/kWh)",
+        fill = "Method"
+    ) +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+```
+
+## Annual Real Electricity Price Forecast
+
+```{r}
+price_future_df <- tibble(
+    date = seq(
+        as.Date("2026-09-01"),
+        by = "month",
+        length.out = 36
+    ),
+    real_price = as.numeric(price_future$mean),
+    sales = as.numeric(sales_future$mean),
+    Type = "Forecast"
+)
+
+annual_price_forecast <- bind_rows(
+    va_data |>
+        filter(year(date) >= 2025) |>
+        transmute(
+            date,
+            real_price,
+            sales,
+            Type = "Actual"
+        ),
+    price_future_df
+) |>
+    mutate(Year = year(date)) |>
+    group_by(Year) |>
+    summarise(
+        Months = n(),
+        Forecast_Months = sum(Type == "Forecast"),
+        Annual_Real_Price = weighted.mean(
+            real_price,
+            w = sales
+        ),
+        .groups = "drop"
+    ) |>
+    filter(Months == 12) |>
+    arrange(Year) |>
+    mutate(
+        Growth_vs_2025_Pct = 100 * (
+            Annual_Real_Price /
+                first(Annual_Real_Price) - 1
+        ),
+        YoY_Growth_Pct = 100 * (
+            Annual_Real_Price /
+                lag(Annual_Real_Price) - 1
+        )
+    )
+
+kable(
+    annual_price_forecast,
+    digits = 3,
+    caption = "Annual Sales-Weighted Real Electricity Prices in Virginia"
+)
+```
+
+## Annual Real Electricity Price Comparison
+
+```{r}
+#| fig-width: 9
+#| fig-height: 5
+
+annual_price_forecast |>
+    mutate(
+        Status = case_when(
+            Forecast_Months == 0 ~ "Actual",
+            Forecast_Months == 12 ~ "Forecast",
+            TRUE ~ "Actual + Forecast"
+        )
+    ) |>
+    ggplot(
+        aes(
+            x = factor(Year),
+            y = Annual_Real_Price,
+            fill = Status
+        )
+    ) +
+    geom_col(width = 0.65) +
+    geom_text(
+        aes(
+            label = sprintf("%.2f", Annual_Real_Price)
+        ),
+        vjust = -0.5
+    ) +
+    scale_fill_manual(
+        values = c(
+            "Actual" = "#444444",
+            "Actual + Forecast" = "#E6A39A",
+            "Forecast" = "#D6604D"
+        )
+    ) +
+    scale_y_continuous(
+        expand = expansion(mult = c(0, 0.12))
+    ) +
+    labs(
+        title = "Annual Real Electricity Prices in Virginia",
+        subtitle = "Sales-weighted historical and forecasted prices",
+        x = "Year",
+        y = "Real Electricity Price (2025 Cents/kWh)",
+        fill = NULL
+    ) +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+```
+
+# Combined Forecast Results
+
+## Combined Annual Forecast Summary
+
+```{r}
+combined_forecast <- annual_sales_forecast |>
+    select(
+        Year,
+        Total_Sales_TWh,
+        Demand_Growth_Pct = Growth_vs_2025_Pct
+    ) |>
+    left_join(
+        annual_price_forecast |>
+            select(
+                Year,
+                Annual_Real_Price,
+                Price_Growth_Pct = Growth_vs_2025_Pct
+            ),
+        by = "Year"
+    ) |>
+    mutate(
+        Demand_Index = 100 + Demand_Growth_Pct,
+        Price_Index = 100 + Price_Growth_Pct
+    )
+
+combined_forecast |>
+    select(
+        Year,
+        Total_Sales_TWh,
+        Annual_Real_Price,
+        Demand_Growth_Pct,
+        Price_Growth_Pct
+    ) |>
+    kable(
+        digits = 2,
+        caption = "Combined Annual Electricity Demand and Price Forecasts"
+    )
+```
+
+## Indexed Comparison of Demand and Prices
+
+```{r}
+#| fig-width: 10
+#| fig-height: 6
+
+combined_forecast |>
+    select(Year, Demand_Index, Price_Index) |>
+    pivot_longer(
+        cols = -Year,
+        names_to = "Series",
+        values_to = "Index"
+    ) |>
+    mutate(
+        Series = recode(
+            Series,
+            Demand_Index = "Electricity Demand",
+            Price_Index = "Real Electricity Price"
+        )
+    ) |>
+    ggplot(
+        aes(
+            x = Year,
+            y = Index,
+            color = Series
+        )
+    ) +
+    geom_hline(
+        yintercept = 100,
+        linetype = "dashed",
+        color = "gray60"
+    ) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 3) +
+    geom_text(
+        aes(label = sprintf("%.1f", Index)),
+        vjust = -1,
+        show.legend = FALSE,
+        check_overlap = TRUE
+    ) +
+    scale_color_manual(
+        values = c(
+            "Electricity Demand" = "#2166AC",
+            "Real Electricity Price" = "#D6604D"
+        )
+    ) +
+    scale_x_continuous(breaks = 2025:2028) +
+    scale_y_continuous(
+        expand = expansion(mult = c(0.05, 0.15))
+    ) +
+    labs(
+        title = "Projected Electricity Demand and Price Growth",
+        subtitle = "Virginia commercial electricity sector, 2025 = 100",
+        x = "Year",
+        y = "Index (2025 = 100)",
+        color = NULL,
+        caption = paste(
+            "2025: actual; 2026: actual + forecast;",
+            "2027–2028: forecast."
+        )
+    ) +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+```
+
+# Discussion and Conclusion
+
+## Summary of Key Findings
+
+The time series analysis investigates the historical dynamics and future trajectories of commercial electricity demand and real electricity prices in Virginia using 200 monthly observations from January 2010 to August 2026.
+
+The exploratory analysis and STL decomposition reveal substantial differences between the two series. Commercial electricity sales exhibit a strong long-term trend (trend strength = 0.970) and pronounced annual seasonality (seasonal strength = 0.776). In contrast, real electricity prices exhibit a relatively strong trend (trend strength = 0.792) but negligible stable seasonality.
+
+After comparing multiple manual and automatic ARIMA specifications, a SARIMA(0,1,2)(2,1,1)[12] model with a logarithmic transformation is selected for electricity demand forecasting. The model achieves a holdout MAPE of 3.463% and reduces RMSE by 62.69% relative to the seasonal naive benchmark.
+
+For real electricity prices, an ARIMA(1,0,3) model with a non-zero mean is selected as a compromise between forecast accuracy and residual adequacy. It achieves a holdout MAPE of 8.726% and reduces RMSE by 24.87% relative to the naive benchmark.
+
+The results indicate that commercial electricity demand was more predictable than real electricity prices over the evaluated holdout period.
+
+## Future Electricity Demand and Prices
+
+The 36-month forecasts project continued growth in Virginia's commercial electricity demand, accompanied by gradually stabilizing real electricity prices.
+
+Annual commercial electricity sales are projected to increase from 86.62 TWh in 2025 to 102.05 TWh in 2028, representing an increase of approximately 17.81%. The forecasts also preserve the historical seasonal pattern, with electricity demand reaching its highest levels during the summer months.
+
+Meanwhile, annual sales-weighted real electricity prices are estimated to increase from 9.943 cents per kWh in 2025 to 10.869 cents per kWh in 2026, before gradually declining to 10.697 cents per kWh in 2028. Despite this modest decline, real prices are projected to remain 7.58% above their 2025 level.
+
+The divergence between projected electricity demand and real prices suggests that continued demand growth does not necessarily translate into proportionally higher electricity prices.
+
+However, these independently estimated forecasts do not establish a causal relationship between electricity demand and prices. The projected price stabilization primarily reflects the mean-reverting structure of the selected ARIMA model.
+
+## Practical and Policy Implications
+
+The projected growth in commercial electricity demand has potential implications for Virginia's electricity infrastructure, utility planning, and energy policy.
+
+An increase of approximately 15.43 TWh in annual commercial electricity sales between 2025 and 2028 highlights the importance of assessing future generation capacity, transmission infrastructure, and seasonal peak demand.
+
+The persistence of summer electricity consumption peaks suggests that capacity planning should consider not only annual electricity consumption but also seasonal variations in demand.
+
+Although data center expansion provides an important motivation for this study, commercial electricity consumption also reflects other economic activities, population changes, weather conditions, and broader structural developments.
+
+Therefore, the forecasts should be interpreted as projections of aggregate commercial electricity demand rather than direct estimates of future data center electricity consumption.
+
+Furthermore, electricity prices depend on multiple factors, including generation costs, fuel prices, regulatory decisions, infrastructure investment, and utility pricing mechanisms. Continued growth in electricity demand may create additional pressures on the electricity system, but the magnitude and direction of future price changes remain uncertain.
+
+## Limitations and Future Research
+
+Several limitations should be considered when interpreting the results.
+
+**First, limitations of univariate forecasting.** The selected SARIMA and ARIMA models rely exclusively on historical observations of electricity sales and real prices. Although weather variables are available in the cleaned dataset, they are not explicitly incorporated into the final forecasting models. Future research could develop dynamic regression or SARIMAX models incorporating cooling degree days, heating degree days, data center capacity, population growth, and economic indicators.
+
+**Second, structural changes.** Virginia's electricity demand has experienced substantial growth since approximately 2020, while electricity price volatility has also increased. Historical time series relationships may not remain stable under future changes in data center development, electricity infrastructure, or regulatory policies.
+
+**Third, residual assumptions.** Although the final models do not reject the null hypothesis of the Ljung-Box test at the 5% significance level, the real electricity price model exhibits significant departures from residual normality and apparent changes in residual variance. Bootstrap prediction intervals provide a sensitivity analysis but do not fully resolve these limitations.
+
+**Fourth, model selection bias.** Additional price model specifications were developed after examining the initial holdout forecasting results. Consequently, the holdout period serves partly as a model selection dataset rather than a completely independent test set. Rolling-origin cross-validation or evaluation on newly available observations would provide a more robust assessment of forecasting performance.
+
+**Fifth, measurement limitations.** EIA commercial electricity sales do not exclusively represent data center electricity consumption, and some data centers may be classified within the industrial sector. In addition, reported electricity prices represent average revenue per kWh rather than directly observed retail tariffs. The most recent 2026 observations are preliminary and may be revised.
+
+**Finally, long-term forecasting uncertainty.** The 36-month forecasts assume that historical temporal dynamics remain sufficiently informative about future conditions. Unexpected policy changes, technological developments, economic shocks, and electricity supply constraints could lead to substantial deviations from the projected trajectories.
+
+These limitations highlight the importance of interpreting the forecasts as conditional statistical projections rather than deterministic predictions or causal estimates.
