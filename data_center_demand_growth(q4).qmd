@@ -84,7 +84,6 @@ prop.table(contingency_table, margin = 1) * 100
 
 The proportion of high electricity demand growth was 83.3% among data center-heavy observations, compared to 38.5% among non-data center-heavy observations. This suggests a potential positive association between data center presence and electricity demand growth. However, further hypothesis testing is needed to determine whether this association is statistically significant.
 
-
 # Exploratory Data Analysis
 
 ```{r}
@@ -156,7 +155,6 @@ The chi-square test showed a statistically significant association between being
 Approximately 83.3% of data center-heavy observations experienced high demand growth, compared to 38.5% of non-data center-heavy observations. Cramér's V was 0.381, indicating a moderate association between the two variables.
 
 Overall, the results suggest that states with a higher share of electricity consumption by data centers are more likely to experience high commercial electricity demand growth.
-
 
 # Limitations
 
