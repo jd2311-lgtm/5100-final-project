@@ -1,0 +1,191 @@
+---
+title: "The Hidden Energy Cost of AI"
+subtitle: "Correlation Between Data Center Share and Electricity Demand Growth"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    number-sections: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+
+# Research Question
+
+How strongly is a state's data center share related to its demand growth?
+
+This analysis examines the direction and strength of the relationship between data center electricity share in 2023 and commercial electricity demand growth between 2019 and 2025.
+
+# Data Preparation
+
+```{r}
+library(tidyverse)
+
+state_data <- read_csv("state_level.csv")
+
+glimpse(state_data)
+```
+
+## Variable Inspection
+
+```{r}
+summary(state_data$dc_share_2023)
+
+summary(state_data$sales_growth)
+```
+
+```{r}
+sum(is.na(state_data$dc_share_2023))
+
+sum(is.na(state_data$sales_growth))
+```
+
+The dataset contains 51 observations with no missing values in either variable. The average data center electricity share was 3.44%, while the median was 1.58%. The average electricity demand growth was 10.91%, compared to a median of 2.08%. Both variables have higher means than medians, suggesting potentially right-skewed distributions.
+
+# Exploratory Data Analysis
+
+## Scatterplot
+
+```{r}
+ggplot(state_data, aes(x = dc_share_2023, y = sales_growth)) +
+  geom_point(color = "steelblue", size = 3, alpha = 0.7) +
+  geom_smooth(method = "lm", se = FALSE, color = "red") +
+  labs(
+    title = "Data Center Share and Electricity Demand Growth",
+    x = "Data Center Electricity Share in 2023 (%)",
+    y = "Commercial Electricity Sales Growth (2019–2025, %)"
+  ) +
+  theme_minimal()
+```
+
+The scatterplot shows a positive relationship between data center electricity share and commercial electricity demand growth. States with higher data center shares tend to experience higher electricity demand growth. However, most observations are concentrated at lower data center shares, and several extreme observations may influence the linear relationship.
+
+# Assumption Checks
+
+## Normality Test
+
+```{r}
+shapiro.test(state_data$dc_share_2023)
+
+shapiro.test(state_data$sales_growth)
+```
+
+The Shapiro-Wilk test showed that both data center electricity share and electricity demand growth significantly deviated from normality (p < 0.05). These results are consistent with the right-skewed distributions observed in the descriptive statistics.
+
+### Independence of Observations
+
+Each observation represents a state or the District of Columbia. Spearman correlation assumes independent observations. However, neighboring states may share similar economic and electricity consumption patterns, which could affect this assumption.
+
+## Test Selection
+
+Spearman's rank correlation was selected because both variables showed non-normal distributions and several extreme observations. Spearman correlation does not require normally distributed data and is less sensitive to extreme values than Pearson correlation. It measures the direction and strength of a monotonic relationship between two variables.
+
+# Hypothesis Testing
+
+## Hypothesis Statement
+
+**H0:** There is no monotonic association between data center electricity share and electricity demand growth (ρ = 0).
+
+**H1:** There is a monotonic association between data center electricity share and electricity demand growth (ρ ≠ 0).
+
+**Significance level:** 0.05
+
+## Spearman Correlation Test
+
+```{r}
+cor.test(
+  state_data$dc_share_2023,
+  state_data$sales_growth,
+  method = "spearman",
+  exact = FALSE
+)
+```
+
+The Spearman correlation test produced a correlation coefficient of 0.554 and a p-value of 0.000025. Since the p-value is less than 0.05, we reject the null hypothesis.
+
+The results indicate a statistically significant moderate positive correlation between data center electricity share and commercial electricity demand growth.
+
+```{r}
+set.seed(123)
+
+B <- 10000
+n <- nrow(state_data)
+
+bootstrap_cor <- replicate(B, {
+  indices <- sample(1:n, size = n, replace = TRUE)
+  boot_data <- state_data[indices, ]
+
+  cor(
+    boot_data$dc_share_2023,
+    boot_data$sales_growth,
+    method = "spearman"
+  )
+})
+
+quantile(bootstrap_cor, probs = c(0.025, 0.975))
+```
+
+The 95% bootstrap confidence interval was calculated using 10,000 bootstrap samples. The resulting confidence interval for Spearman's correlation coefficient was [0.285, 0.749].
+
+Since the confidence interval does not include zero, the results provide further evidence of a positive relationship between data center electricity share and commercial electricity demand growth.
+
+
+
+
+## Bootstrap Distribution
+
+```{r}
+bootstrap_df <- data.frame(correlation = bootstrap_cor)
+
+ci <- quantile(bootstrap_cor, probs = c(0.025, 0.975))
+
+observed_cor <- cor(
+  state_data$dc_share_2023,
+  state_data$sales_growth,
+  method = "spearman"
+)
+
+ggplot(bootstrap_df, aes(x = correlation)) +
+  geom_histogram(
+    bins = 40,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  geom_vline(
+    xintercept = observed_cor,
+    color = "red",
+    linewidth = 1
+  ) +
+  geom_vline(
+    xintercept = ci,
+    linetype = "dashed",
+    color = "black",
+    linewidth = 1
+  ) +
+  labs(
+    title = "Bootstrap Distribution of Spearman Correlation",
+    subtitle = "10,000 bootstrap samples with 95% confidence interval",
+    x = "Spearman Correlation Coefficient",
+    y = "Frequency"
+  ) +
+  theme_minimal()
+```
+
+The bootstrap distribution is concentrated around the observed Spearman correlation coefficient of 0.554. The red line represents the observed correlation, while the black dashed lines represent the lower and upper bounds of the 95% confidence interval. Since the confidence interval does not include zero, the results support a positive relationship between the two variables.
+
+# Conclusion
+
+The results showed a statistically significant moderate positive correlation between data center electricity share in 2023 and commercial electricity demand growth between 2019 and 2025 (ρ = 0.554, p < 0.001).
+
+The 95% bootstrap confidence interval was [0.285, 0.749], providing further evidence of a positive relationship. This suggests that states with higher data center electricity shares tend to experience higher commercial electricity demand growth. However, this relationship does not necessarily imply causation.
+
+# Limitations
+
+This analysis does not account for other factors that may affect electricity demand growth, such as population growth, economic activity, and weather conditions.
+
+Additionally, data center electricity share was measured in 2023, while electricity demand growth was measured between 2019 and 2025. Therefore, the results cannot establish a causal relationship.
+
+The analysis also assumes that observations are independent. However, neighboring states may share similar economic and energy consumption patterns, which could affect the statistical results and bootstrap confidence interval.
