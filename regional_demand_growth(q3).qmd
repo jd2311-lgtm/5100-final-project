@@ -1,0 +1,156 @@
+---
+title: "The Hidden Energy Cost of AI"
+subtitle: "Hypothesis Testing: Kruskal-Wallis and Dunn's Test"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    code-fold: false
+execute:
+  warning: false
+  message: false
+---
+
+# 1. Regional Differences in Electricity Demand Growth
+
+## 1.1 Research Question
+
+Does commercial electricity demand growth differ
+across U.S. Census regions?
+
+## 1.2 Data Preparation
+
+```{r}
+library(tidyverse)
+
+state_data <- read_csv("state_level.csv",
+                       show_col_types = FALSE)
+
+head(state_data)
+```
+
+
+
+## 1.3 Descriptive Statistics
+
+```{r}
+regional_summary <- state_data |>
+    group_by(region) |>
+    summarise(
+        n = n(),
+        mean_growth = mean(sales_growth),
+        median_growth = median(sales_growth),
+        sd_growth = sd(sales_growth),
+        min_growth = min(sales_growth),
+        max_growth = max(sales_growth)
+    )
+
+regional_summary
+```
+
+The West had the highest average electricity demand growth at 18.1%, followed by the North Central region (14.6%) and the South (9.44%). The Northeast was the only region with negative average growth (-1.56%). The differences between the mean and median in several regions suggest that the distributions may be right-skewed. However, further statistical testing is needed to determine whether demand growth differs significantly across regions.
+
+## 1.4 Exploratory Data Analysis
+
+```{r}
+ggplot(state_data, aes(x = region, y = sales_growth, fill = region)) +
+    geom_boxplot() +
+    geom_jitter(width = 0.15, alpha = 0.6) +
+    labs(
+        title = "Electricity Demand Growth by Census Region",
+        subtitle = "2019–2025",
+        x = "Census Region",
+        y = "Electricity Demand Growth (%)"
+    ) +
+    theme_minimal() +
+    theme(legend.position = "none")
+```
+
+## 1.5 Assumption Checks
+
+### Normality Test
+
+```{r}
+anova_model <- aov(sales_growth ~ region,
+                   data = state_data)
+
+shapiro.test(residuals(anova_model))
+```
+
+Hypothesis
+- H₀: The residuals are normally distributed.
+- H₁: The residuals are not normally distributed.
+
+The Shapiro-Wilk test produced a W-statistic of 0.82274 and a p-value of 2.544 × 10⁻⁶. Since the p-value is less than 0.05, we reject the null hypothesis of normality. This suggests that the normality assumption for one-way ANOVA is not satisfied.
+
+```{r}
+qqnorm(residuals(anova_model))
+qqline(residuals(anova_model), col = "red")
+```
+
+The Q-Q plot shows that several points deviate from the reference line, especially in the upper tail. This suggests that the residuals are right-skewed and do not follow a normal distribution. This finding is consistent with the Shapiro-Wilk test results.
+
+
+### Equal Variance Test
+
+```{r}
+car::leveneTest(sales_growth ~ factor(region),
+                data = state_data)
+```
+
+The p-value of Levene's test is 0.1503, which is greater than 0.05. Therefore, we fail to reject the null hypothesis. There is no significant evidence of unequal variances across the four census regions.
+
+### Independence of Observations
+
+Each observation represents a state or the District of Columbia. Although the observations are treated as independent, neighboring states may share similar economic and electricity consumption patterns. This potential spatial dependence is a limitation of the analysis.
+
+### Test Selection
+
+Since the normality assumption is not satisfied, the Kruskal-Wallis test is selected as a non-parametric alternative to one-way ANOVA.
+
+## 1.6 Hypothesis Testing
+
+### Kruskal-Wallis Test
+
+**H0:** The distribution of electricity demand growth is the same across all four census regions.
+
+**H1:** At least one census region has a different distribution of electricity demand growth.
+
+**Significance level:** 0.05
+
+```{r}
+kruskal.test(sales_growth ~ region,
+             data = state_data)
+```
+
+The Kruskal-Wallis test produced a chi-squared statistic of 8.995 with 3 degrees of freedom and a p-value of 0.02936. Since the p-value is less than 0.05, we reject the null hypothesis. This suggests that electricity demand growth differs significantly across the four census regions. However, further analysis is needed to determine which regions differ from each other.
+
+
+## 1.7 Post-hoc Analysis
+
+### Dunn's Test
+
+```{r}
+FSA::dunnTest(sales_growth ~ factor(region),
+              data = state_data,
+              method = "holm")
+```
+
+Dunn's post-hoc test with Holm adjustment was performed to identify which regions differ from each other. The results showed a statistically significant difference between the Northeast and West regions (adjusted p-value = 0.0296).
+
+The West had a higher median electricity demand growth (10.10%) than the Northeast (-1.91%). No other regional comparisons were statistically significant at the 0.05 significance level.
+
+## 1.8 Conclusion
+
+The Kruskal-Wallis test showed that commercial electricity demand growth differed significantly across U.S. Census regions between 2019 and 2025 (p = 0.02936).
+
+Dunn's post-hoc test identified a statistically significant difference between the Northeast and West regions (adjusted p-value = 0.0296). The West experienced higher median electricity demand growth than the Northeast.
+
+These findings suggest that electricity demand growth varies across regions. However, further analysis is needed to understand the factors contributing to these regional differences.
+
+## 1.9 Limitations
+
+This analysis does not account for other factors that may affect electricity demand growth, such as population growth, economic activity, weather conditions, and data center development.
+
+Additionally, neighboring states may share similar electricity consumption patterns, which could affect the independence assumption and statistical results.
