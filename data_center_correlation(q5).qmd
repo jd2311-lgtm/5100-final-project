@@ -132,9 +132,6 @@ The 95% bootstrap confidence interval was calculated using 10,000 bootstrap samp
 
 Since the confidence interval does not include zero, the results provide further evidence of a positive relationship between data center electricity share and commercial electricity demand growth.
 
-
-
-
 ## Bootstrap Distribution
 
 ```{r}
