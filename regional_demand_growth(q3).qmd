@@ -30,8 +30,6 @@ state_data <- read_csv("state_level.csv",
 head(state_data)
 ```
 
-
-
 ## 1.3 Descriptive Statistics
 
 ```{r}
@@ -91,7 +89,6 @@ qqline(residuals(anova_model), col = "red")
 
 The Q-Q plot shows that several points deviate from the reference line, especially in the upper tail. This suggests that the residuals are right-skewed and do not follow a normal distribution. This finding is consistent with the Shapiro-Wilk test results.
 
-
 ### Equal Variance Test
 
 ```{r}
@@ -125,7 +122,6 @@ kruskal.test(sales_growth ~ region,
 ```
 
 The Kruskal-Wallis test produced a chi-squared statistic of 8.995 with 3 degrees of freedom and a p-value of 0.02936. Since the p-value is less than 0.05, we reject the null hypothesis. This suggests that electricity demand growth differs significantly across the four census regions. However, further analysis is needed to determine which regions differ from each other.
-
 
 ## 1.7 Post-hoc Analysis
 
