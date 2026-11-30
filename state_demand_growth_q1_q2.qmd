@@ -1,0 +1,186 @@
+---
+title: "Commercial Electricity Demand Growth"
+format: html
+editor: source
+---
+
+## Data Preparation
+
+We use the cleaned state-level dataset, which contains one observation for each of the 50 states and the District of Columbia. We use annual commercial electricity sales from the U.S. Energy Information Administration as a measure of demand. The data center grouping uses EPRI's estimate of data centers' share of each state's total electricity use in 2023.
+
+```{r}
+#load cleaned state data
+state_data <- read.csv("Data/clean/state_level.csv")
+
+#check rows and group sizes
+nrow(state_data)
+table(state_data$dc_heavy)
+```
+
+## Q1. Did commercial electricity demand grow from 2019 to 2025?
+
+### Descriptive Statistics
+
+We calculate the change in commercial electricity sales for each jurisdiction by subtracting its 2019 sales from its 2025 sales. This keeps the comparison paired because both measurements come from the same jurisdiction.
+
+```{r}
+#calc paired changes in million MWh
+sales_change <- (state_data$sales_2025 - state_data$sales_2019) / 1e6
+
+#count increases, decreases, and ties
+n_increased <- sum(sales_change > 0)
+n_decreased <- sum(sales_change < 0)
+n_unchanged <- sum(sales_change == 0)
+
+c(increased = n_increased, decreased = n_decreased, unchanged = n_unchanged)
+summary(sales_change)
+
+#calc total sales growth across all states and DC
+total_2019 <- sum(state_data$sales_2019)
+total_2025 <- sum(state_data$sales_2025)
+total_growth <- 100 * (total_2025 / total_2019 - 1)
+
+round(c(
+  sales_2019_million_mwh = total_2019 / 1e6,
+  sales_2025_million_mwh = total_2025 / 1e6,
+  total_growth_pct = total_growth
+), 2)
+```
+
+Total commercial electricity sales increased by **10.47%** between 2019 and 2025. Sales increased in **32 jurisdictions** and decreased in **19**. The median jurisdiction-level change was an increase of **0.247 million MWh**.
+
+### Exploratory Plots and Assumption Checks
+
+```{r}
+#check shape of paired changes
+hist(
+  sales_change,
+  main = "Changes in Commercial Electricity Sales, 2019–2025",
+  xlab = "Change in sales (million MWh)",
+  col = "lightblue",
+  border = "white"
+)
+abline(v = 0, lty = 2)
+
+#check if changes follow normal qq line
+qqnorm(sales_change, main = "Q–Q Plot of Paired Sales Changes")
+qqline(sales_change)
+
+#check which states had largest increases
+head(
+  data.frame(state = state_data$state, change_million_mwh = sales_change)[
+    order(sales_change, decreasing = TRUE), ],
+  3
+)
+```
+
+The histogram and Q–Q plot show a strong right tail. Texas and Virginia had much larger increases than most other jurisdictions. The skew makes the normal approximation for a paired t-test a concern and also makes the symmetry assumption of the Wilcoxon signed-rank test questionable. We use an exact sign test to assess whether increases were more common than decreases. The test uses one direction of change per jurisdiction and assumes those directions are independent.
+
+### Hypotheses and Test
+
+Let (p) be the probability that a jurisdiction's sales increased, among jurisdictions whose sales changed.
+
+- (H_0: p = 0.50)
+- (H_A: p \> 0.50)
+
+```{r}
+#test if increases were more common than decreases
+q1_test <- binom.test(
+  n_increased,
+  n_increased + n_decreased,
+  p = 0.5,
+  alternative = "greater"
+)
+
+q1_test
+```
+
+### Result and Interpretation
+
+Sales rose in **32 of 51 jurisdictions (62.7%)**. The one-sided exact sign test gave a p-value of **0.0460**, just below the 0.05 threshold. This provides some evidence that increases were more common than decreases. Separately, the **10.47%** increase in total sales shows the magnitude of growth across the 50 states and DC combined.
+
+The sign test gives each jurisdiction equal weight, regardless of the size of its electricity market or the magnitude of its sales change. Neighboring states may also face similar economic or weather conditions, which could affect the independence assumption.
+
+## Q2. Did data center-heavy states grow faster?
+
+### Descriptive Statistics
+
+A state is classified as data center-heavy if data centers accounted for **at least 5%** of its total electricity use in 2023. We compare percentage growth in commercial electricity sales from 2019 to 2025 across the two groups. Percentage changes put growth on a comparable scale across electricity markets of different sizes.
+
+```{r}
+#split growth values by dc group
+heavy <- state_data$sales_growth[state_data$dc_heavy == "Yes"]
+other <- state_data$sales_growth[state_data$dc_heavy == "No"]
+
+#summarize growth in each group
+group_summary <- data.frame(
+  group = c("Data center-heavy", "Other jurisdictions"),
+  n = c(length(heavy), length(other)),
+  median_growth_pct = round(c(median(heavy), median(other)), 2),
+  iqr_growth_pp = round(c(IQR(heavy), IQR(other)), 2)
+)
+
+knitr::kable(group_summary, col.names = c(
+  "Group", "Number of jurisdictions", "Median growth (%)",
+  "Interquartile range (percentage points)"
+))
+```
+
+Median commercial sales growth was **26.14%** among the 12 data center-heavy states and **0.79%** among the other 39 jurisdictions.
+
+### Exploratory Plot and Assumption Checks
+
+```{r}
+#show group spread and individual states
+boxplot(
+  sales_growth ~ dc_heavy,
+  data = state_data,
+  names = c("Other", "Data center-heavy"),
+  xlab = "Group",
+  ylab = "Commercial electricity sales growth (%)",
+  col = c("lightgray", "lightblue"),
+  outline = FALSE
+)
+
+set.seed(5100)
+stripchart(
+  sales_growth ~ dc_heavy,
+  data = state_data,
+  vertical = TRUE,
+  method = "jitter",
+  jitter = 0.12,
+  pch = 16,
+  col = "#334155",
+  add = TRUE
+)
+```
+
+The data center-heavy group has a higher median and a much wider spread. The other group is right-skewed, with several jurisdictions well above its median. We use a Wilcoxon rank-sum test to compare growth ranks across the two groups. Because the distributions differ in spread, we interpret the test in terms of whether one group generally has higher ranks. Each jurisdiction appears in one group, and the test assumes independence across jurisdictions.
+
+### Hypotheses and Test
+
+- (H_0): The two groups have the same distribution of commercial electricity sales growth.
+- (H_A): Growth tends to rank higher among data center-heavy states.
+
+```{r}
+#put heavy group first to test for higher growth
+q2_test <- wilcox.test(
+  heavy,
+  other,
+  alternative = "greater",
+  exact = TRUE
+)
+
+q2_test
+
+#share of cross-group pairs where heavy state grew faster
+#count ties as half a pair
+prob_higher <- as.numeric(q2_test$statistic) / (length(heavy) * length(other))
+round(100 * prob_higher, 1)
+```
+
+### Result and Interpretation
+
+The one-sided Wilcoxon rank-sum test gave **(W = 382)** and **(p = 0.000317)**. This provides evidence that commercial electricity sales growth generally ranked higher among data center-heavy states. Across all possible pairs of one jurisdiction from each group, the data center-heavy state had higher growth in **81.6%** of comparisons.
+
+The comparison is observational. Data center electricity share was measured in 2023, and population growth, economic activity, or weather could also help explain why commercial sales grew faster in some states. The findings describe an association between the 2023 classification and commercial electricity sales growth over 2019–2025.
