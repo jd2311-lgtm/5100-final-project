@@ -1,0 +1,163 @@
+---
+title: "The Hidden Energy Cost of AI"
+subtitle: "Data Center Presence and Electricity Demand Growth"
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    embed-resources: true
+    number-sections: true
+    code-fold: true
+execute:
+  warning: false
+  message: false
+---
+
+# Research Question
+
+Is being data center heavy associated with high electricity demand growth?
+
+This analysis examines whether states with a higher share of electricity consumption by data centers are more likely to experience high commercial electricity demand growth between 2019 and 2025.
+
+# Data Preparation
+
+```{r}
+library(tidyverse)
+
+state_data <- read_csv("state_level.csv")
+
+glimpse(state_data)
+```
+
+## Variable Inspection
+
+```{r}
+table(state_data$dc_heavy, useNA = "ifany")
+
+table(state_data$high_growth, useNA = "ifany")
+```
+
+Among the 51 observations, 12 were classified as data center heavy and 39 were classified as non-data center heavy. For electricity demand growth, 25 observations were classified as high growth and 26 as non-high growth. Neither variable contained missing values.
+
+## Variable Classification
+
+```{r}
+# Verify data center-heavy classification
+all(state_data$dc_heavy ==
+      ifelse(state_data$dc_share_2023 >= 5, "Yes", "No"))
+```
+
+```{r}
+# Calculate median electricity demand growth
+median(state_data$sales_growth)
+```
+
+```{r}
+# Verify high-growth classification
+all(state_data$high_growth ==
+      ifelse(state_data$sales_growth > median(state_data$sales_growth),
+             "Yes", "No"))
+```
+
+States with a data center electricity share of 5% or higher in 2023 were classified as data center heavy. High electricity demand growth was defined as commercial electricity sales growth above the median (2.08%) between 2019 and 2025.
+
+Both classification rules were checked against the existing variables, and the results matched all 51 observations.
+
+# Descriptive Statistics
+
+## Contingency Table
+
+```{r}
+contingency_table <- table(state_data$dc_heavy,
+                           state_data$high_growth)
+
+contingency_table
+```
+
+Among the 12 data center-heavy states, 10 (83.3%) experienced high electricity demand growth. In comparison, only 15 out of 39 (38.5%) non-data center-heavy observations experienced high demand growth. This suggests a potential association between data center presence and electricity demand growth.
+
+## Proportion Table
+
+```{r}
+prop.table(contingency_table, margin = 1) * 100
+```
+
+The proportion of high electricity demand growth was 83.3% among data center-heavy observations, compared to 38.5% among non-data center-heavy observations. This suggests a potential positive association between data center presence and electricity demand growth. However, further hypothesis testing is needed to determine whether this association is statistically significant.
+
+
+# Exploratory Data Analysis
+
+```{r}
+ggplot(state_data, aes(x = dc_heavy, fill = high_growth)) +
+  geom_bar(position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  labs(
+    title = "Electricity Demand Growth by Data Center Presence",
+    subtitle = "2019–2025",
+    x = "Data Center Heavy",
+    y = "Percentage",
+    fill = "High Growth"
+  ) +
+  theme_minimal()
+```
+
+The stacked bar chart shows that high electricity demand growth is more common among data center-heavy states. Approximately 83.3% of data center-heavy observations experienced high demand growth, compared to 38.5% of non-data center-heavy observations. This suggests a potential positive association between data center presence and electricity demand growth.
+
+# Hypothesis Testing
+
+## Hypothesis Statement
+
+**H0:** Data center presence and high electricity demand growth are independent.
+
+**H1:** Data center presence and high electricity demand growth are associated.
+
+**Significance level:** 0.05
+
+## Assumption Checks
+
+### Expected Counts
+
+```{r}
+chisq.test(contingency_table)$expected
+```
+
+All expected cell counts are greater than 5, with the smallest expected count being 5.88. Therefore, the expected frequency assumption is satisfied, and the chi-square test of independence is selected instead of Fisher's exact test.
+
+### Independence of Observations
+
+Each observation represents a state or the District of Columbia. The chi-square test assumes that observations are independent. However, neighboring states may share similar economic and electricity consumption patterns, which could affect this assumption.
+
+## Chi-square Test of Independence
+
+```{r}
+chisq.test(contingency_table, correct = FALSE)
+```
+
+The chi-square test produced a test statistic of 7.3935 with 1 degree of freedom and a p-value of 0.006546. Since the p-value is less than 0.05, we reject the null hypothesis. This suggests a statistically significant association between being data center heavy and experiencing high electricity demand growth.
+
+## Effect Size: Cramér's V
+
+```{r}
+chi_result <- chisq.test(contingency_table, correct = FALSE)
+
+n <- sum(contingency_table)
+
+cramers_v <- sqrt(as.numeric(chi_result$statistic) / n)
+
+cramers_v
+```
+
+Cramér's V was approximately 0.381, indicating a moderate association between being data center heavy and experiencing high electricity demand growth.
+
+# Conclusion
+
+The chi-square test showed a statistically significant association between being data center heavy and experiencing high electricity demand growth (χ² = 7.3935, p = 0.006546). Since the p-value is less than 0.05, we reject the null hypothesis.
+
+Approximately 83.3% of data center-heavy observations experienced high demand growth, compared to 38.5% of non-data center-heavy observations. Cramér's V was 0.381, indicating a moderate association between the two variables.
+
+Overall, the results suggest that states with a higher share of electricity consumption by data centers are more likely to experience high commercial electricity demand growth.
+
+
+# Limitations
+
+Although the results show a statistically significant association, they do not establish a causal relationship. Other factors, such as population growth, economic activity, and weather conditions, may also affect electricity demand growth. In addition, neighboring states may share similar characteristics, which could affect the independence assumption. The results may also depend on how data center-heavy and high-growth states are defined.
