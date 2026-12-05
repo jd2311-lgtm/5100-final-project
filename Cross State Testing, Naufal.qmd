@@ -1,0 +1,176 @@
+---
+title: "Cross State Hypothesis Testing"
+format:
+  html:
+    embed-resources: true
+    toc: true
+    code-fold: show
+execute:
+  warning: false
+  message: false
+---
+
+## Research Question 1: Did commercial electricity demand grow from 2019 to 2025?
+
+### Data
+
+We will use one row per state, giving us 50 rows plus DC so 51 total rows. Each state has its 2019 and 2025 commercial electricity sales, its 2023 data center share from EPRI and its census region. Twelve of those states are classified as data center heavy, meaning data centers used at least 5% of their electricity in 2023.
+
+```{r}
+library(tidyverse)
+library(knitr)
+library(car)
+
+# Fix: car::recode() masks dplyr::recode(), so relabel North Central with if_else() instead
+state_df <- read_csv("Data/clean/state_level.csv", show_col_types = FALSE) |>
+  mutate(
+    region      = factor(if_else(region == "North Central", "Midwest", region),
+                         levels = c("Northeast", "Midwest", "South", "West")),
+    dc_heavy    = factor(dc_heavy, levels = c("No", "Yes")),
+    high_growth = factor(high_growth, levels = c("No", "Yes"))
+  )
+
+glimpse(state_df)
+state_df |> count(region)
+state_df |> count(dc_heavy)
+state_df |> count(high_growth)
+```
+
+### Checking Assumptions
+
+A paired t-test assumes the differences are roughly normal. Here each difference is a state's log(2025 sales) - log(2019 sales) which we are considering that state's growth rate. This step creates that difference for every state, summarizes it and checks normality through a histogram, a Q-Q plot and the Shapiro-Wilk test.
+
+```{r}
+library(RColorBrewer)
+pal <- brewer.pal(3, "Set1")
+
+state_df <- state_df |>
+  mutate(log_diff = log(sales_2025) - log(sales_2019))
+
+summary(state_df$log_diff)
+
+ggplot(state_df, aes(x = log_diff)) +
+  geom_histogram(bins = 15, fill = pal[2], color = "white") +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  labs(title = "Change in Log Commercial Sales, 2019 to 2025",
+       x = "log(sales 2025) - log(sales 2019)", y = "Number of states") +
+  theme_minimal()
+
+ggplot(state_df, aes(sample = log_diff)) +
+  stat_qq(color = pal[2]) +
+  stat_qq_line(color = pal[1]) +
+  labs(title = "Q-Q Plot of Paired Differences",
+       x = "Theoretical quantiles", y = "Sample quantiles") +
+  theme_minimal()
+
+shapiro.test(state_df$log_diff)
+```
+
+The normality check failed since the Shapiro-Wilk p-value was close to 0 and the histogram is heavily right skewed with a few states like OR, ND and VA growing way faster than the rest while the QQ plot points do not follow the line at the top end. The paired t-test is just for reference and we lean on the Wilcoxon signed rank test along with a sign test that only counts how many states went up vs down and does not care about the shape at all.
+
+### Running the paired t-test, signed-rank test and exact binomial test
+
+```{r}
+t.test(log(state_df$sales_2025), log(state_df$sales_2019), paired = TRUE)
+
+wilcox.test(log(state_df$sales_2025), log(state_df$sales_2019), paired = TRUE)
+
+n_up <- sum(state_df$log_diff > 0)
+n_up
+binom.test(n_up, nrow(state_df), p = 0.5)
+
+state_df |>
+  mutate(state = fct_reorder(state, log_diff)) |>
+  ggplot(aes(x = state, y = log_diff, fill = dc_heavy)) +
+  geom_col() +
+  geom_hline(yintercept = 0) +
+  coord_flip() +
+  scale_fill_brewer(palette = "Set1", direction = -1) +
+  labs(title = "Change in Log Commercial Sales by State, 2019 to 2025",
+       x = NULL, y = "log(sales 2025) - log(sales 2019)",
+       fill = "Data-center-heavy") +
+  theme_minimal() +
+  theme(axis.text.y = element_text(size = 6))
+```
+
+The paired t-test which had p = 0.0003 and the Wilcoxon signed rank test with p = 0.002 both say commercial sales went up from 2019 to 2025 with an average log change of 0.089 which is roughly 9% but the sign test is not significant at a 5% level at p = 0.09 since only 32 of 51 states actually grew. Since the Wilcoxon test also assumes symmetry which our data does not have we trust the sign test most and the takeaway is that the growth is real on average but it is coming from a small group of states growing a lot rather than most states growing a little which is exactly what the next question will look at.
+
+## Research Question 2: Do data center heavy states grow faster?
+
+The Welch t-test needs sales growth to be roughly normal within each group but not equal variances so we check the shape of each group with a boxplot and QQ plots and run Shapiro-Wilk on each group separately.
+
+### Checking Assumptions
+
+```{r}
+state_df |>
+  group_by(dc_heavy) |>
+  summarise(n = n(),
+            mean_growth = mean(sales_growth),
+            median_growth = median(sales_growth),
+            sd_growth = sd(sales_growth))
+
+ggplot(state_df, aes(x = dc_heavy, y = sales_growth, fill = dc_heavy)) +
+  geom_boxplot(alpha = 0.6, outlier.shape = NA) +
+  geom_jitter(width = 0.15, size = 2, alpha = 0.8) +
+  scale_fill_brewer(palette = "Set1", direction = -1) +
+  labs(title = "Commercial Sales Growth by Data Center Intensity, 2019 to 2025",
+       x = "Data-center-heavy (2023 share >= 5%)", y = "Sales growth (%)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+ggplot(state_df, aes(sample = sales_growth, color = dc_heavy)) +
+  stat_qq() +
+  stat_qq_line() +
+  facet_wrap(~ dc_heavy, scales = "free") +
+  scale_color_brewer(palette = "Set1", direction = -1) +
+  labs(title = "Q-Q Plots of Sales Growth by Group",
+       x = "Theoretical quantiles", y = "Sample quantiles") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+state_df |>
+  group_by(dc_heavy) |>
+  summarise(shapiro_p = shapiro.test(sales_growth)$p.value)
+```
+
+The heavy group looks fine with Shapiro-Wilk p = 0.33 but the other group fails badly with p close to zero since most of those states sit right around 0 with a long right tail of states growing 20 to 36%. The QQ points are way off the line and the two groups also have very different spreads. We rely on the Wilcoxon rank sum test which compares the groups by ranks and does not need normality and the Welch t-test is just for reference.
+
+### Running the Welch t-test and the Wilcoxon rank-sum test
+
+```{r}
+t.test(sales_growth ~ dc_heavy, data = state_df, var.equal = FALSE)
+
+wilcox.test(sales_growth ~ dc_heavy, data = state_df, conf.int = TRUE)
+```
+
+Both tests say data center heavy states grew way faster with the Wilcoxon rank sum test giving p = 0.0006 and putting the typical gap at about 26 percentage points (95% CI 13 to 56) and the Welch t-test agreeing with p = 0.004 and average growth of 34% for heavy states vs just 4% for everyone else. The CI is wide since there are only 12 heavy states and they vary a lot but even the low end is a big gap.
+
+### Controlling for weather
+
+To check that the gap is not just weather we regress sales growth on dc_heavy plus the change in cooling and heating degree days from 2019 to 2025 which drops AK, HI and DC since they have no weather data.
+
+```{r}
+weather_model <- lm(sales_growth ~ dc_heavy + cdd_change + hdd_change, data = state_df)
+
+summary(weather_model)
+nobs(weather_model)
+
+par(mfrow = c(1, 2))
+plot(weather_model, which = 1:2)
+par(mfrow = c(1, 1))
+```
+
+After controlling for changes in cooling and heating degree days heavy states still grew about 29 percentage points more than everyone else and neither weather variable is significant so the gap is not a weather. The residual plots show way more spread for the heavy states than the others and the QQ plot has an S shape with Oregon way above and Illinois and New Jersey way below so the regular p-value here is not fully trustworthy and we recheck it with robust standard errors next.
+
+### Robust standard errors
+
+Robust standard errors let each state have its own error spread so the p-value for dc_heavy no longer depends on the equal spread assumption that the residual plot showed is broken.
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+coeftest(weather_model, vcov = vcovHC(weather_model, type = "HC3"))
+```
+
+With robust standard errors the dc_heavy standard error almost doubles from 5.9 to 10.2 but the effect is still clearly significant and the weather variables still do nothing so the 29 point gap holds up even after dropping the equal spread assumption.

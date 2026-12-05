@@ -76,6 +76,22 @@ head(
 
 The histogram and Q–Q plot show a strong right tail. Texas and Virginia had much larger increases than most other jurisdictions. The skew makes the normal approximation for a paired t-test a concern and also makes the symmetry assumption of the Wilcoxon signed-rank test questionable. We use an exact sign test to assess whether increases were more common than decreases. The test uses one direction of change per jurisdiction and assumes those directions are independent.
 
+### Parametric test for comparison
+
+The planned parametric test is a paired t test on log sales, where each jurisdiction's difference is approximately its growth rate.
+
+- (H_0: \mu_d = 0), where (\mu_d) is the mean difference in log sales between 2025 and 2019
+- (H_A: \mu_d \neq 0)
+
+```{r}
+q1_ttest <- t.test(log(state_data$sales_2025), log(state_data$sales_2019), paired = TRUE)
+
+q1_ttest
+
+shapiro.test(log(state_data$sales_2025) - log(state_data$sales_2019))
+```
+The paired t test finds a significant increase with t = 3.91 on 50 degrees of freedom at p = 0.0003 and a mean log change of 0.089 with a 95% CI of 0.043 to 0.135 which is roughly 9%. However the differences are strongly non normal with a Shapiro Wilk p below 0.001 driven by a few jurisdictions with very large growth, so the t test is reported for reference only and we rely on the sign test below.
+
 ### Hypotheses and Test
 
 Let (p) be the probability that a jurisdiction's sales increased, among jurisdictions whose sales changed.
@@ -157,6 +173,23 @@ stripchart(
 
 The data center-heavy group has a higher median and a much wider spread. The other group is right-skewed, with several jurisdictions well above its median. We use a Wilcoxon rank-sum test to compare growth ranks across the two groups. Because the distributions differ in spread, we interpret the test in terms of whether one group generally has higher ranks. Each jurisdiction appears in one group, and the test assumes independence across jurisdictions.
 
+### Parametric test for comparison
+
+The planned parametric test is a Welch two sample t test, which does not assume equal variances.
+
+- (H_0: \mu_{heavy} = \mu_{other})
+- (H_A: \mu_{heavy} \neq \mu_{other})
+
+```{r}
+q2_ttest <- t.test(heavy, other, var.equal = FALSE)
+
+q2_ttest
+
+shapiro.test(heavy)
+shapiro.test(other)
+```
+The Welch t test finds significantly higher mean growth among data center heavy states at 34.3% compared with 3.7% for other jurisdictions with t = 3.62 on 11.7 degrees of freedom at p = 0.004 and a 95% CI for the difference of 12.2 to 49.1 percentage points. Growth is approximately normal in the data center heavy group with a Shapiro Wilk p of 0.33 but not in the other group with p below 0.001, the t test is reported for reference and the Wilcoxon rank sum test below is our main result.
+
 ### Hypotheses and Test
 
 - (H_0): The two groups have the same distribution of commercial electricity sales growth.
@@ -184,3 +217,25 @@ round(100 * prob_higher, 1)
 The one-sided Wilcoxon rank-sum test gave **(W = 382)** and **(p = 0.000317)**. This provides evidence that commercial electricity sales growth generally ranked higher among data center-heavy states. Across all possible pairs of one jurisdiction from each group, the data center-heavy state had higher growth in **81.6%** of comparisons.
 
 The comparison is observational. Data center electricity share was measured in 2023, and population growth, economic activity, or weather could also help explain why commercial sales grew faster in some states. The findings describe an association between the 2023 classification and commercial electricity sales growth over 2019–2025.
+
+### Controlling for Weather
+
+To check whether the faster growth in data center heavy states reflects weather rather than data centers, we regress sales growth on the data center group along with the 2019-2025 change in cooling and heating degree days. Alaska, Hawaii and DC have no degree day data so the model uses 48 states.
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+weather_model <- lm(sales_growth ~ dc_heavy + cdd_change + hdd_change, data = state_data)
+
+summary(weather_model)
+nobs(weather_model)
+
+par(mfrow = c(1, 2))
+plot(weather_model, which = 1:2)
+par(mfrow = c(1, 1))
+
+coeftest(weather_model, vcov = vcovHC(weather_model, type = "HC3"))
+```
+
+After controlling for weather, data center heavy states grew about 29 percentage points faster than other states. Neither weather variable was significant. The residual plots show much larger spread among the data center heavy states and heavy tails so we use heteroskedasticity-robust (HC3) standard errors. With these the data center effect remains significant at p = 0.007 while the cooling (p = 0.37) and heating (p = 0.26) degree day changes are not. Weather does not explain the gap in growth.
