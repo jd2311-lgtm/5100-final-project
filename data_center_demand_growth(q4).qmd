@@ -24,7 +24,10 @@ This analysis examines whether states with a higher share of electricity consump
 ```{r}
 library(tidyverse)
 
-state_data <- read_csv("state_level.csv")
+state_data <- read_csv(
+  "Data/clean/state_level.csv",
+  show_col_types = FALSE
+)
 
 glimpse(state_data)
 ```
@@ -84,23 +87,51 @@ prop.table(contingency_table, margin = 1) * 100
 
 The proportion of high electricity demand growth was 83.3% among data center-heavy observations, compared to 38.5% among non-data center-heavy observations. This suggests a potential positive association between data center presence and electricity demand growth. However, further hypothesis testing is needed to determine whether this association is statistically significant.
 
+
 # Exploratory Data Analysis
 
-```{r}
-ggplot(state_data, aes(x = dc_heavy, fill = high_growth)) +
-  geom_bar(position = "fill") +
-  scale_y_continuous(labels = scales::percent) +
-  labs(
-    title = "Electricity Demand Growth by Data Center Presence",
-    subtitle = "2019–2025",
-    x = "Data Center Heavy",
-    y = "Percentage",
-    fill = "High Growth"
-  ) +
-  theme_minimal()
-```
-
 The stacked bar chart shows that high electricity demand growth is more common among data center-heavy states. Approximately 83.3% of data center-heavy observations experienced high demand growth, compared to 38.5% of non-data center-heavy observations. This suggests a potential positive association between data center presence and electricity demand growth.
+
+```{r}
+library(tidyverse)
+
+state_data %>%
+  count(dc_heavy, high_growth) %>%
+  group_by(dc_heavy) %>%
+  mutate(proportion = n / sum(n)) %>%
+  ggplot(aes(x = dc_heavy, y = proportion, fill = high_growth)) +
+  geom_col(width = 0.8) +
+  geom_text(
+    aes(label = scales::percent(proportion, accuracy = 0.1)),
+    position = position_stack(vjust = 0.5),
+    color = "white",
+    size = 6,
+    fontface = "bold"
+  ) +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_discrete(labels = c(
+    "No" = "Non-DC-Heavy",
+    "Yes" = "DC-Heavy"
+  )) +
+  scale_fill_manual(
+    values = c(
+      "No" = "#F8766D",
+      "Yes" = "#00BFC4"
+    ),
+    labels = c(
+      "No" = "At or Below Median",
+      "Yes" = "Above Median"
+    )
+  ) +
+  labs(
+    title = "High Electricity Demand Growth by State Group",
+    subtitle = "2019–2025",
+    x = "Data Center Classification",
+    y = "Percentage of Observations",
+    fill = "Demand Growth"
+  ) +
+  theme_minimal(base_size = 15)
+```
 
 # Hypothesis Testing
 
@@ -117,7 +148,7 @@ The stacked bar chart shows that high electricity demand growth is more common a
 ### Expected Counts
 
 ```{r}
-chisq.test(contingency_table)$expected
+chisq.test(contingency_table, correct = FALSE)$expected
 ```
 
 All expected cell counts are greater than 5, with the smallest expected count being 5.88. Therefore, the expected frequency assumption is satisfied, and the chi-square test of independence is selected instead of Fisher's exact test.
@@ -156,6 +187,8 @@ Approximately 83.3% of data center-heavy observations experienced high demand gr
 
 Overall, the results suggest that states with a higher share of electricity consumption by data centers are more likely to experience high commercial electricity demand growth.
 
+
 # Limitations
 
-Although the results show a statistically significant association, they do not establish a causal relationship. Other factors, such as population growth, economic activity, and weather conditions, may also affect electricity demand growth. In addition, neighboring states may share similar characteristics, which could affect the independence assumption. The results may also depend on how data center-heavy and high-growth states are defined.
+Although the results show a statistically significant association, they do not establish a causal relationship. Other factors, such as population growth, economic activity, and weather conditions, may also affect electricity demand growth. In addition, neighboring states may share similar characteristics, which could affect the independence assumption. The results may also depend on how data center-heavy and high-growth states are defined. Data center electricity shares were only available for 2023, and missing values were assumed to be zero. These limitations may affect the classification of data center-heavy states.
+
