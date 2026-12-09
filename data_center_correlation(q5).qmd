@@ -24,9 +24,10 @@ This analysis examines the direction and strength of the relationship between da
 ```{r}
 library(tidyverse)
 
-state_data <- read_csv("state_level.csv")
-
-glimpse(state_data)
+state_data <- read_csv(
+  "Data/clean/state_level.csv",
+  show_col_types = FALSE
+)
 ```
 
 ## Variable Inspection
@@ -47,12 +48,58 @@ The dataset contains 51 observations with no missing values in either variable. 
 
 # Exploratory Data Analysis
 
+
+```{r}
+state_data %>%
+  select(dc_share_2023, sales_growth) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "value"
+  ) %>%
+  mutate(
+    variable = recode(
+      variable,
+      dc_share_2023 = "Data Center Share (2023)",
+      sales_growth = "Demand Growth (2019–2025)"
+    )
+  ) %>%
+  ggplot(aes(x = value)) +
+  geom_histogram(
+    bins = 15,
+    fill = "#2563A0",
+    color = "white"
+  ) +
+  facet_wrap(~variable, scales = "free_x") +
+  scale_x_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    title = "Distribution of Both Variables",
+    subtitle = "50 U.S. states and Washington, D.C.",
+    x = "Percentage (%)",
+    y = "Number of Observations"
+  ) +
+  theme_minimal(base_size = 16) +
+  theme(
+    plot.title = element_text(
+      face = "bold", size = 19
+    ),
+    strip.text = element_text(
+      face = "bold", size = 13
+    ),
+    axis.title = element_text(face = "bold"),
+    axis.text = element_text(color = "black"),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+```
+
 ## Scatterplot
 
 ```{r}
 ggplot(state_data, aes(x = dc_share_2023, y = sales_growth)) +
   geom_point(color = "steelblue", size = 3, alpha = 0.7) +
-  geom_smooth(method = "lm", se = FALSE, color = "red") +
   labs(
     title = "Data Center Share and Electricity Demand Growth",
     x = "Data Center Electricity Share in 2023 (%)",
@@ -108,6 +155,8 @@ The Spearman correlation test produced a correlation coefficient of 0.554 and a 
 
 The results indicate a statistically significant moderate positive correlation between data center electricity share and commercial electricity demand growth.
 
+## Bootstrap Confidence Interval
+
 ```{r}
 set.seed(123)
 
@@ -131,6 +180,9 @@ quantile(bootstrap_cor, probs = c(0.025, 0.975))
 The 95% bootstrap confidence interval was calculated using 10,000 bootstrap samples. The resulting confidence interval for Spearman's correlation coefficient was [0.285, 0.749].
 
 Since the confidence interval does not include zero, the results provide further evidence of a positive relationship between data center electricity share and commercial electricity demand growth.
+
+
+
 
 ## Bootstrap Distribution
 
@@ -185,4 +237,4 @@ This analysis does not account for other factors that may affect electricity dem
 
 Additionally, data center electricity share was measured in 2023, while electricity demand growth was measured between 2019 and 2025. Therefore, the results cannot establish a causal relationship.
 
-The analysis also assumes that observations are independent. However, neighboring states may share similar economic and energy consumption patterns, which could affect the statistical results and bootstrap confidence interval.
+The analysis also assumes that observations are independent. However, neighboring states may share similar economic and energy consumption patterns, which could affect the statistical results and bootstrap confidence interval. Missing data center electricity shares were assumed to be zero for seven observations. This assumption may affect the estimated correlation and bootstrap confidence interval.
