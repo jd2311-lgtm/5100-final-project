@@ -24,8 +24,10 @@ across U.S. Census regions?
 ```{r}
 library(tidyverse)
 
-state_data <- read_csv("state_level.csv",
-                       show_col_types = FALSE)
+state_data <- read_csv(
+  "Data/clean/state_level.csv",
+  show_col_types = FALSE
+)
 
 head(state_data)
 ```
@@ -89,6 +91,7 @@ qqline(residuals(anova_model), col = "red")
 
 The Q-Q plot shows that several points deviate from the reference line, especially in the upper tail. This suggests that the residuals are right-skewed and do not follow a normal distribution. This finding is consistent with the Shapiro-Wilk test results.
 
+
 ### Equal Variance Test
 
 ```{r}
@@ -123,6 +126,7 @@ kruskal.test(sales_growth ~ region,
 
 The Kruskal-Wallis test produced a chi-squared statistic of 8.995 with 3 degrees of freedom and a p-value of 0.02936. Since the p-value is less than 0.05, we reject the null hypothesis. This suggests that electricity demand growth differs significantly across the four census regions. However, further analysis is needed to determine which regions differ from each other.
 
+
 ## 1.7 Post-hoc Analysis
 
 ### Dunn's Test
@@ -137,16 +141,200 @@ Dunn's post-hoc test with Holm adjustment was performed to identify which region
 
 The West had a higher median electricity demand growth (10.10%) than the Northeast (-1.91%). No other regional comparisons were statistically significant at the 0.05 significance level.
 
-## 1.8 Conclusion
+
+```{r}
+FSA::dunnTest(
+  sales_growth ~ factor(region),
+  data = state_data,
+  method = "holm"
+)$res %>%
+  select(Comparison, P.adj) %>%
+  arrange(P.adj) %>%
+  mutate(P.adj = round(P.adj, 4)) %>%
+  knitr::kable()
+```
+
+
+```{r}
+regional_median <- state_data %>%
+  group_by(region) %>%
+  summarise(
+    median_growth = median(sales_growth, na.rm = TRUE)
+  ) %>%
+  arrange(desc(median_growth))
+
+regional_median
+```
+
+### Median Electricity Demand Growth by Region
+
+```{r}
+regional_median <- state_data %>%
+  group_by(region) %>%
+  summarise(
+    median_growth = median(sales_growth, na.rm = TRUE)
+  ) %>%
+  arrange(desc(median_growth))
+
+regional_median
+```
+
+
+## 1.8 Controlling for Weather
+
+Weather conditions may contribute to regional differences in electricity demand growth. To examine whether regional differences remain after accounting for weather, we perform a multiple linear regression using changes in cooling degree days (CDD) and heating degree days (HDD) from 2019 to 2025 as control variables.
+
+### Checking Weather Variables and Missing Values
+
+```{r}
+state_data |>
+    select(state, region, sales_growth,
+           cdd_change, hdd_change) |>
+    summary()
+```
+
+```{r}
+# Identify states with missing weather data
+state_data |>
+    filter(is.na(cdd_change) | is.na(hdd_change)) |>
+    select(state, region, cdd_change, hdd_change)
+```
+Alaska, Hawaii, and the District of Columbia have missing weather data. Therefore, these three observations are excluded from the weather-adjusted regression analysis.
+
+
+### Multiple Linear Regression
+
+```{r}
+# Fit a regression model controlling for weather
+weather_model_q3 <- lm(
+    sales_growth ~ region + cdd_change + hdd_change,
+    data = state_data
+)
+
+summary(weather_model_q3)
+```
+
+```{r}
+# Check the number of observations
+nobs(weather_model_q3)
+```
+
+### Regression Diagnostics
+
+```{r}
+# Check regression assumptions
+par(mfrow = c(1, 2))
+
+plot(weather_model_q3, which = 1:2)
+
+par(mfrow = c(1, 1))
+```
+
+The residuals versus fitted plot shows an uneven spread of residuals, suggesting potential heteroskedasticity. The Q-Q plot shows substantial deviations from the reference line in the upper tail, indicating non-normal residuals. Therefore, HC3 robust standard errors are used to account for potential heteroskedasticity.
+
+### Heteroskedasticity-Robust Standard Errors
+
+```{r}
+library(sandwich)
+library(lmtest)
+
+# Calculate heteroskedasticity-robust standard errors
+coeftest(
+    weather_model_q3,
+    vcov = vcovHC(weather_model_q3, type = "HC3")
+)
+```
+
+After applying HC3 robust standard errors, none of the individual regional coefficients were statistically significant relative to the North Central region. Changes in cooling degree days (p = 0.8919) and heating degree days (p = 0.3611) were also not statistically significant.
+
+### Test overall regional differences after controlling for weather
+
+```{r}
+# Test overall regional differences after controlling for weather
+car::linearHypothesis(
+    weather_model_q3,
+    c("regionNortheast = 0",
+      "regionSouth = 0",
+      "regionWest = 0"),
+    vcov. = vcovHC(weather_model_q3, type = "HC3"),
+    test = "F"
+)
+```
+
+A joint F-test is performed to determine whether the regional coefficients are collectively significant.
+
+The joint F-test using HC3 robust standard errors produced an F-statistic of 4.7884 with a p-value of 0.005859. Since the p-value is less than 0.05, we reject the null hypothesis.
+
+Although none of the individual regional coefficients were statistically significant relative to the reference region, the regional coefficients were jointly significant.
+
+These results suggest that regional differences in commercial electricity demand growth remain statistically significant after controlling for changes in cooling and heating degree days.
+
+
+### Comparing Regional Differences With and Without Weather Controls
+```{r}
+# Create a complete-case dataset
+weather_data_q3 <- state_data |>
+    drop_na(sales_growth, region,
+            cdd_change, hdd_change)
+
+# Check sample size
+nrow(weather_data_q3)
+
+# Repeat the Kruskal-Wallis test
+kruskal.test(
+    sales_growth ~ region,
+    data = weather_data_q3
+)
+```
+
+```{r}
+# Fit a regression model without weather controls
+region_model_q3 <- lm(
+    sales_growth ~ region,
+    data = weather_data_q3
+)
+```
+
+
+
+### Testing Overall Regional Differences
+
+```{r}
+# Test overall regional differences
+car::linearHypothesis(
+    region_model_q3,
+    c("regionNortheast = 0",
+      "regionSouth = 0",
+      "regionWest = 0"),
+    vcov. = vcovHC(region_model_q3, type = "HC3"),
+    test = "F"
+)
+```
+
+To ensure that the results were not driven by the exclusion of observations with missing weather data, the Kruskal-Wallis test was repeated using the 48 complete observations. The result remained statistically significant (p = 0.004974).
+
+Using the same 48 observations, the robust F-test was statistically significant both before controlling for weather (p = 0.0008696) and after controlling for weather (p = 0.005859).
+
+Although the p-value increased after including changes in cooling and heating degree days, regional differences remained statistically significant. These findings suggest that regional differences in electricity demand growth persist after accounting for the measured weather-related factors.
+
+## 1.9 Conclusion
 
 The Kruskal-Wallis test showed that commercial electricity demand growth differed significantly across U.S. Census regions between 2019 and 2025 (p = 0.02936).
 
-Dunn's post-hoc test identified a statistically significant difference between the Northeast and West regions (adjusted p-value = 0.0296). The West experienced higher median electricity demand growth than the Northeast.
+Dunn's post-hoc test identified a statistically significant difference between the Northeast and West regions (adjusted p-value = 0.0296). The West experienced higher median electricity demand growth (10.10%) than the Northeast (-1.91%).
 
-These findings suggest that electricity demand growth varies across regions. However, further analysis is needed to understand the factors contributing to these regional differences.
+The supplementary regression analysis showed that regional differences remained statistically significant after controlling for changes in cooling and heating degree days (p = 0.005859).
 
-## 1.9 Limitations
+Together, these findings suggest that commercial electricity demand growth varies across regions and that these differences persist after accounting for the measured weather-related factors. However, further analysis is needed to identify the factors contributing to these regional differences.
 
-This analysis does not account for other factors that may affect electricity demand growth, such as population growth, economic activity, weather conditions, and data center development.
+## 1.10 Limitations
+
+Although changes in cooling and heating degree days were included in the supplementary regression analysis, other factors that may affect electricity demand growth, such as population growth, economic activity, and data center development, were not controlled for.
+
+The weather-adjusted analysis excluded Alaska, Hawaii, and the District of Columbia due to missing weather data.
+
+The regression diagnostics also indicated potential heteroskedasticity and non-normal residuals. Although HC3 robust standard errors were used to address heteroskedasticity, other model limitations remain.
 
 Additionally, neighboring states may share similar electricity consumption patterns, which could affect the independence assumption and statistical results.
+
+The findings describe statistical associations rather than causal relationships.
